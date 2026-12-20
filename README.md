@@ -2,6 +2,8 @@
 
 Twiggy is a simulated food-delivery app for six Indian cities. Genie turns a chat request into an order preview, streams its tool activity, and updates delivery progress in the conversation. External assistants use the same eight commerce tools over Streamable HTTP at `/mcp`.
 
+[Live Genie app](https://twiggy-genie.vercel.app/) · [Production MCP endpoint](https://twiggy-genie.vercel.app/mcp)
+
 ## Start locally
 
 Use Node.js 22.15+ and npm.
@@ -64,7 +66,9 @@ Prices and budgets use whole rupees. The synthetic catalogue treats prices as ta
 
 `npm run eval` starts an isolated HTTP server, creates a fresh user for every case through `/api/eval/token`, sends each turn through Genie’s streaming endpoint, and inspects the resulting cart and order via the official Streamable HTTP SDK client. It checks profile restrictions, requested totals and ETAs, confirmation staging, and outcome. The script disables paid model calls. Latency covers token creation, the intent’s turns and final assertions. Tool counts include Genie’s MCP calls across all turns.
 
-See [EVAL_RESULTS.md](EVAL_RESULTS.md) for the captured run. The first run passed 35/40. The parser mistook phrases such as “something mild and Jain” for dish names and read “Four Pizza Party Box” as a quantity edit. The revised parser strips general food preferences from name candidates and recognizes full catalogue names before extracting quantity. One remaining test exposed a coverage gap in the fixtures: the revised catalogue includes a spicy vegetarian rice bowl without the excluded allergens.
+The recorded run passed **40/40 scenarios** with **0 constraint violations**, **2.42 MCP calls per scenario**, **12.9 ms mean latency**, **19.8 ms p95 latency**, and **US$0.00 provider cost**. [Full results](EVAL_RESULTS.md).
+
+The first run passed 35/40. The parser mistook phrases such as “something mild and Jain” for dish names and read “Four Pizza Party Box” as a quantity edit. The revised parser strips general food preferences from name candidates and recognizes full catalogue names before extracting quantity. One remaining test exposed a coverage gap in the fixtures. The revised catalogue includes a spicy vegetarian rice bowl without the excluded allergens.
 
 ## Deploy
 

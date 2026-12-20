@@ -213,6 +213,24 @@ export async function createApp(options = {}) {
   return { app, store, commerce };
 }
 
+let hostedApp;
+export default async function handleRequest(req, res) {
+  try {
+    if (process.env.VERCEL && !process.env.DATABASE_URL) {
+      throw new DomainError('missing_database', 'The deployment needs a PostgreSQL connection.');
+    }
+    hostedApp ??= createApp();
+    const { app } = await hostedApp;
+    return app(req, res);
+  } catch (error) {
+    hostedApp = undefined;
+    console.error('Service initialization failed', error.code ?? error.name);
+    res.statusCode = 503;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ code: 'service_unavailable', message: 'Twiggy is temporarily unavailable.' }));
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { app } = await createApp();
   const port = Number(process.env.PORT || 3000);
