@@ -1,0 +1,19 @@
+{
+  "name": "twiggy-genie",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22.15"},
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "test": "node --test",
+    "eval": "node scripts/eval.js",
+    "seed": "node scripts/seed.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "express": "^5.2.1",
+    "pg": "^8.16.3",
+    "zod": "^3.25.76"
+  }
+}
