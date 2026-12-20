@@ -7,8 +7,8 @@ Measured locally on Node.js 25.9.0 using the bundled synthetic catalogue and the
 | Intent scenarios passed | 40/40 |
 | Constraint violations | 0 |
 | Average Genie MCP calls per scenario | 2.42 |
-| Mean end-to-end latency | 12.9 ms |
-| p95 end-to-end latency | 19.8 ms |
+| Mean end-to-end latency | 15.7 ms |
+| p95 end-to-end latency | 20.9 ms |
 | Model provider cost | US$0.00 |
 
 The 40 scenarios include previews, suggestions, two-stage confirmation, order placement, clarification, multi-turn edits, diet and allergen rejection, ETA and budget rejection, closed kitchens, and injected restaurant descriptions. The latency includes client creation, loopback HTTP requests, and verification.

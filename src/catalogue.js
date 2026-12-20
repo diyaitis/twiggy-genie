@@ -19,8 +19,7 @@ const aliases = {
 };
 export const normalize = value => value.trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
 export const allergen = value => aliases[normalize(value)] || normalize(value);
-export const allergensSchema = z.array(z.string().trim().min(1).max(50)).max(30).transform(values =>
-  [...new Set(values.map(allergen))]);
+export const allergensSchema = z.array(z.string().trim().min(1).max(50)).max(30);
 export const restaurants = new Map(catalogue.restaurants.map(row => [row.id, row]));
 export const dishes = new Map(catalogue.dishes.map(row => [row.id, row]));
 export const menus = Map.groupBy(catalogue.dishes, row => row.restaurantId);
@@ -41,7 +40,7 @@ export function profileFor(input, temporary = false) {
   if (!city) throw new DomainError('unsupported_city', 'Choose one of the six supported cities.');
   if (!temporary && !input.address) throw new DomainError('missing_address', 'Enter a delivery address.');
   return {
-    diet: input.diet, allergens: input.allergens, city: city.name, budget: input.budget,
+    diet: input.diet, allergens: [...new Set(input.allergens.map(allergen))], city: city.name, budget: input.budget,
     address: input.address ?? city.area + ' · Demo address',
     latitude: input.latitude ?? city.lat, longitude: input.longitude ?? city.lng,
   };
@@ -65,7 +64,7 @@ const permitted = {
 export function constraintIssue(dish, profile, filters = {}) {
   if (!permitted[profile.diet].includes(dish.diet) ||
       (filters.diet && !permitted[filters.diet].includes(dish.diet))) return 'diet_violation';
-  const excluded = [...profile.allergens, ...(filters.excludeAllergens ?? [])];
+  const excluded = [...profile.allergens, ...(filters.excludeAllergens ?? [])].map(allergen);
   if (dish.allergens.map(allergen).some(item => excluded.includes(item) ||
       (excluded.includes('nuts') && ['peanut', 'tree nut'].includes(item)))) return 'allergen_violation';
   return null;
