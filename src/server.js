@@ -70,7 +70,7 @@ export async function createApp(options = {}) {
   const commerce = createCommerce(store, options);
   const app = express();
   app.disable('x-powered-by');
-  if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
+  if (process.env.VERCEL || process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
 
   app.use((req, res, next) => {
     res.set({

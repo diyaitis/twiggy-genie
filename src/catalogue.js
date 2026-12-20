@@ -11,7 +11,8 @@ export const cities = catalogue.cities.map(([name, area, lat, lng]) => ({ name, 
 const cityAliases = { bangalore: 'Bengaluru', bombay: 'Mumbai', 'new delhi': 'Delhi', madras: 'Chennai', poona: 'Pune' };
 export const cuisines = [...new Set(catalogue.restaurants.map(row => row.cuisine))];
 const aliases = {
-  peanuts: 'peanut', groundnut: 'peanut', groundnuts: 'peanut', moongfali: 'peanut', arachis: 'peanut',
+  peanuts: 'peanut', 'peanut oil': 'peanut', groundnut: 'peanut', groundnuts: 'peanut',
+  'groundnut oil': 'peanut', moongfali: 'peanut', arachis: 'peanut',
   dairy: 'milk', gluten: 'wheat', eggs: 'egg', soya: 'soy', nuts: 'nuts', 'tree nuts': 'tree nut',
   cashew: 'tree nut', cashews: 'tree nut', almond: 'tree nut', almonds: 'tree nut', pistachio: 'tree nut',
   'cross contact peanut': 'peanut', 'may contain peanuts': 'peanut',

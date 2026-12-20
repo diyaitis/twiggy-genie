@@ -5,6 +5,3 @@ node_modules/
 .vercel/
 .state/
 *.log
-
-.vercel
-.env*
