@@ -43,7 +43,7 @@ h1,h2,p { margin:0; }
 .hero { position:relative; margin:26px 0 22px; min-height:287px; display:flex; align-items:center; border-radius:23px; overflow:hidden; background:#f8dfcb; border:1px solid #f3d9c6; isolation:isolate; }
 .hero::before { content:""; position:absolute; z-index:-1; inset:0 0 0 24%; background:url('/paneer-bowl.webp') right 49% / cover no-repeat; }
 .hero::after { content:""; position:absolute; z-index:-1; inset:0; background:linear-gradient(90deg,#f7dec8 0%,#f7dec8 33%,#f7dec8ce 44%,#f7dec800 67%); }
-.hero-text { padding:31px 41px; max-width:510px; }
+.hero-text { padding:31px 41px; max-width:615px; }
 .label { display:flex; align-items:center; gap:8px; font-size:10px; font-weight:800; letter-spacing:.17em; color:#8d3218; margin-bottom:11px; }
 .label span { font-size:16px; letter-spacing:0; }
 h1 { font-family:Georgia, "Times New Roman", serif; font-size:clamp(47px,5vw,72px); line-height:.96; font-weight:600; letter-spacing:-.065em; }
