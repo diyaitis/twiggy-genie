@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { createApp } from '../src/server.js';
+import { connectMcp } from '../src/mcp.js';
+
+let app;
+let server;
+let base;
+let now = Date.now();
+const initialProfile = { city: 'Bengaluru', budget: 600, diet: 'veg', allergens: ['peanuts'] };
+const paneer = 'r-1-1-d1-1';
+const rice = 'r-1-1-d2-1';
+const code = expected => error => error.code === expected;
+
+async function post(path, body, options = {}) {
+  return fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...options },
+    body: JSON.stringify(body),
+  });
+}
+async function account(profile = {}) {
+  const response = await post('/api/eval/token', { ...initialProfile, ...profile });
+  assert.equal(response.status, 201);
+  const { token } = await response.json();
+  return { token, ...(await connectMcp(base, token)) };
+}
+
+before(async () => {
+  app = await createApp({ databaseUrl: null, sqlitePath: ':memory:', clock: () => now });
+  server = app.app.listen(0, '127.0.0.1');
+  await new Promise((resolve, reject) => server.once('listening', resolve).once('error', reject));
+  base = 'http://127.0.0.1:' + server.address().port;
+});
+after(async () => {
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+  await app.store.close();
+});
+
+test('official Streamable HTTP client sees all eight schemas; bearer is required', async t => {
+  const unauthorized = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  assert.equal(unauthorized.status, 401);
+  const a = await account();
+  t.after(a.close);
+  const { tools } = await a.client.listTools();
+  assert.deepEqual(tools.map(tool => tool.name), [
+    'search_restaurants', 'get_menu', 'add_to_cart', 'view_cart',
+    'preview_order', 'place_order', 'track_order', 'cancel_order',
+  ]);
+  assert.ok(tools.every(tool => tool.inputSchema.properties && tool.outputSchema.properties));
+});
+
+test('search respects both profile and request limits, and does not expose descriptions', async t => {
+  const a = await account({ diet: 'jain' });
+  t.after(a.close);
+  const result = await a.call('search_restaurants', { cuisine: 'North Indian', diet: 'nonveg', budget: 200, maxEtaMinutes: 30 });
+  assert.ok(result.restaurants.length > 0);
+  for (const row of result.restaurants) {
+    assert.ok(!('description' in row));
+    assert.ok(row.isOpen);
+    assert.ok(row.distanceKm > 0);
+    assert.ok(row.matchingDishes.every(dish => dish.diet === 'jain' && dish.price + 25 <= 200 &&
+      dish.etaMinutes === dish.prepMinutes + 7 + Math.ceil(row.distanceKm * 3)));
+  }
+});
+
+test('write guardrails block allergens, diet, closed restaurants and all-in budget', async t => {
+  const a = await account({ budget: 240 });
+  t.after(a.close);
+  await assert.rejects(a.call('add_to_cart', { dishId: 'r-1-1-d9-1' }), code('allergen_violation'));
+  await assert.rejects(a.call('add_to_cart', { dishId: 'r-1-1-d5-1' }), code('diet_violation'));
+  await assert.rejects(a.call('add_to_cart', { dishId: 'r-1-4-d2-1' }), code('restaurant_closed'));
+  await assert.rejects(a.call('add_to_cart', { dishId: paneer }), code('budget_exceeded'));
+  assert.equal((await a.call('view_cart')).total, 0);
+});
+
+test('cart edits invalidate existing confirmation, and competing placements create one order', async t => {
+  const a = await account();
+  t.after(a.close);
+  await a.call('add_to_cart', { dishId: paneer });
+  const old = await a.call('preview_order');
+  await a.call('add_to_cart', { dishId: paneer, operation: 'set', quantity: 2 });
+  await assert.rejects(a.call('place_order', { confirmationId: old.confirmationId }), code('invalid_confirmation'));
+  const next = await a.call('preview_order');
+  const attempts = await Promise.allSettled([
+    a.call('place_order', { confirmationId: next.confirmationId }),
+    a.call('place_order', { confirmationId: next.confirmationId }),
+  ]);
+  assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal((await a.call('view_cart')).lines.length, 0);
+  assert.equal((await a.call('track_order')).lines[0].quantity, 2);
+});
+
+test('confirmation and order IDs are per user; confirmation expires', async t => {
+  const a = await account();
+  const b = await account();
+  t.after(a.close);
+  t.after(b.close);
+  await a.call('add_to_cart', { dishId: rice });
+  const proof = await a.call('preview_order');
+  assert.equal((await b.call('view_cart')).lines.length, 0);
+  await assert.rejects(b.call('place_order', { confirmationId: proof.confirmationId }), code('invalid_confirmation'));
+  now += 300001;
+  await assert.rejects(a.call('place_order', { confirmationId: proof.confirmationId }), code('invalid_confirmation'));
+  const fresh = await a.call('preview_order');
+  const order = await a.call('place_order', { confirmationId: fresh.confirmationId });
+  await assert.rejects(b.call('track_order', { orderId: order.orderId }), code('order_not_found'));
+  await assert.rejects(b.call('cancel_order', { orderId: order.orderId }), code('order_not_found'));
+});
+
+test('high-value orders require a second preview and lifecycle advances using server time', async t => {
+  const a = await account({ budget: 4000 });
+  t.after(a.close);
+  await a.call('add_to_cart', { dishId: 'r-1-17-d9-1' });
+  const first = await a.call('preview_order');
+  assert.equal(first.confirmationStage, 'initial');
+  await assert.rejects(a.call('place_order', { confirmationId: first.confirmationId }), code('additional_confirmation_required'));
+  const next = await a.call('preview_order', { previousConfirmationId: first.confirmationId });
+  assert.equal(next.confirmationStage, 'final');
+  assert.equal((await a.call('place_order', { confirmationId: next.confirmationId })).status, 'PLACED');
+  for (const [milliseconds, expected] of [[12000, 'ACCEPTED'], [13000, 'PREPARING'], [25000, 'OUT_FOR_DELIVERY'], [30000, 'DELIVERED']]) {
+    now += milliseconds;
+    assert.equal((await a.call('track_order')).status, expected);
+  }
+  await assert.rejects(a.call('cancel_order'), code('order_dispatched'));
+});
+
+test('approved cancellation is terminal and idempotent', async t => {
+  const a = await account();
+  t.after(a.close);
+  await a.call('add_to_cart', { dishId: rice });
+  const preview = await a.call('preview_order');
+  const order = await a.call('place_order', { confirmationId: preview.confirmationId });
+  const cancelled = await a.call('cancel_order', { orderId: order.orderId });
+  now += 90000;
+  assert.equal(cancelled.status, 'CANCELLED');
+  assert.deepEqual(await a.call('cancel_order'), cancelled);
+  assert.deepEqual(await a.call('track_order'), cancelled);
+});
+
+test('password sign-up, login and logout establish and revoke a cookie session', async () => {
+  const credentials = { email: 'signup@example.test', password: 'a long test password' };
+  const signup = await post('/api/auth/signup', { ...credentials, profile: { ...initialProfile, address: '19 Test Lane' } });
+  assert.equal(signup.status, 201);
+  assert.match(signup.headers.get('set-cookie'), /HttpOnly/);
+  const duplicate = await post('/api/auth/signup', { ...credentials, profile: { ...initialProfile, address: '19 Test Lane' } });
+  assert.equal(duplicate.status, 409);
+  assert.equal((await post('/api/auth/login', { ...credentials, password: 'incorrect password' })).status, 401);
+  const login = await post('/api/auth/login', credentials);
+  assert.equal(login.status, 200);
+  const Cookie = login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(base + '/api/profile', { headers: { Cookie } })).status, 200);
+  assert.equal((await post('/api/auth/logout', {}, { Cookie })).status, 204);
+  assert.equal((await fetch(base + '/api/profile', { headers: { Cookie } })).status, 401);
+});
