@@ -187,6 +187,7 @@ async function chat(body, summary = body.message) {
   const traceRow = el('div', 'trace-row');
   append(traceRow);
   let bubble;
+  let result;
   const badges = new Map();
   try {
     await ensureSession();
@@ -196,7 +197,6 @@ async function chat(body, summary = body.message) {
     if (!response.ok) throw new Error((await response.json()).message);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';
-    let complete = false;
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -225,15 +225,12 @@ async function chat(body, summary = body.message) {
             append(bubble);
           }
           if (event === 'event: text') bubble.textContent += payload.delta;
-          else {
-            showResult(payload, bubble);
-            complete = true;
-          }
+          else result = payload;
         }
         messages.scrollTop = messages.scrollHeight;
       }
     }
-    if (!complete) throw new Error('The chat stream was interrupted. Review your cart or order history before retrying.');
+    if (!result) throw new Error('The chat stream was interrupted. Review your cart or order history before retrying.');
   } catch (error) {
     append(el('div', 'bubble', error.message));
   } finally {
@@ -241,6 +238,7 @@ async function chat(body, summary = body.message) {
     try { await refreshCart(); } catch { /* Preserve the latest visible snapshot. */ }
     state.busy = false;
     send.disabled = false;
+    if (result) showResult(result, bubble);
     input.focus({ preventScroll: true });
   }
 }
