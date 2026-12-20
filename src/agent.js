@@ -1,0 +1,256 @@
+import { z } from 'zod';
+import { allergen, cuisines, dishes, normalize, restaurants } from './catalogue.js';
+import { connectGenie } from './mcp.js';
+import { DomainError } from './store.js';
+
+const dishNames = [...new Set([...dishes.values()].map(dish => dish.name.split(' · ')[0].toLowerCase()))]
+  .sort((a, b) => b.length - a.length);
+const restaurantNames = [...new Set([...restaurants.values()].map(row => row.name.toLowerCase()))];
+const keywords = /\b(paneer|pizza|biryani|dosa|idli|noodles|momos|rice|roti|dal|tofu|chicken|thali)\b/i;
+const exclusion = /\b(?:no|avoid|without|exclude|allergic to|allergy to)\s+([\w, &-]+?)(?=[.!?;]|\b(?:under|within|from|for|i am|i'm|and i|please|arriv)\b|$)/gi;
+const ingredient = /\b(tree nuts?|peanuts?|groundnuts?|moongfali|nuts|milk|dairy|eggs?|wheat|gluten|soy(?:a)?|sesame|mustard|cashews?|almonds?|shellfish|fish)\b/gi;
+const numberWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const positive = /^(?:yes(?: please|, please| place it|, place it)?|confirm(?: order)?|place (?:it|the order)|go ahead|haan|ha)[.! ]*$/i;
+const negative = /^(?:no(?: thanks)?|not yet|stop|decline)[.! ]*$/i;
+const money = new Intl.NumberFormat('en-IN');
+const rupees = value => '₹' + money.format(value);
+const simplify = value => value.toLowerCase().replace(/[’‘]/g, "'").trim();
+const quantityValue = value => /^\d+$/.test(value) ? Number(value) : numberWords.indexOf(value);
+const quantityPattern = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)';
+const literalName = text => dishNames.find(name => text.includes(name));
+const ordersWord = /\b(order|add|buy|get me|i(?:'d| would) like|put|le aao|mangwa)\b/i;
+
+export function parseRequest(message) {
+  const text = simplify(message);
+  const budget = text.match(/\b(under|less than|below|up to|max(?:imum)?|budget(?: of| is)?|within)\s*(?:₹|rs\.?\s*|inr\s*)?\s*([\d,]+)(?![\d,])(?!\s*(?:min(?:ute)?s?|m\b))/i);
+  const cost = budget && Number(budget[2].replaceAll(',', '')) - (/under|below|less/.test(budget[1]) ? 1 : 0);
+  const time = text.match(/\b(?:within|in|under|by|less than|arrives in)\s*(\d{1,3})\s*(?:minutes?|mins?|m\b)/i);
+  const excluded = [...text.matchAll(exclusion)].flatMap(match => [...match[1].matchAll(ingredient)].map(item => allergen(item[0])));
+  const freeOf = /\b([a-z]+)\s*[- ]free\b/g;
+  for (const [, name] of text.matchAll(freeOf)) {
+    if ([...name.matchAll(ingredient)].length) excluded.push(allergen(name));
+  }
+  const diet = /\bjain\b/.test(text) ? 'jain' :
+    /\b(eggetarian|egg vegetarian)\b/.test(text) ? 'eggetarian' :
+      /\bnon[ -]?veg(?:etarian)?\b/.test(text) ? 'nonveg' :
+        /\b(veg(?:etarian)?|vegan)\b/.test(text) ? 'veg' : undefined;
+  if (/\bvegan\b/.test(text)) excluded.push('milk', 'egg');
+  const cuisine = cuisines.find(name => text.includes(name.toLowerCase())) ??
+    (/\bchinese\b/.test(text) ? 'Indo-Chinese' : undefined);
+  const place = restaurantNames.find(name => text.includes(name));
+  const namedRequest = text.match(/^(?:please )?(?:order|add|buy|get me|i want)\s+(?:\d+\s+|an?\s+)?([a-z][a-z &-]*?)(?=\s+(?:under|within|below|in|with|without|from|at|no|please)\b|[,.!]|$)/)?.[1]?.trim();
+  const genericWords = /\b(?:the|a|an|and|something|anything|food|meal|dinner|lunch|breakfast|veg|vegetarian|vegan|jain|spicy|mild|medium|fast|fastest|quick|quickest|cheap|cheapest|south indian|north indian|indo[ -]chinese)\b/g;
+  const specificName = literalName(text);
+  const requestedDish = specificName ?? text.replace(/no\s+\w+/g, '').match(keywords)?.[0] ??
+    (namedRequest?.replace(genericWords, '').trim() ? namedRequest : undefined);
+  const spice = /\b(less spicy|not spicy|mild|no spice)\b/.test(text) ? 'mild' :
+    /\b(medium spice|medium spicy)\b/.test(text) ? 'medium' : /\bspicy\b/.test(text) ? 'spicy' : undefined;
+  const count = text.match(new RegExp('^(?:please )?(?:(?:order|add|get me|buy|i want)\\s+)?' +
+    quantityPattern + '\\s+(?:portions? of |servings? of |x )?(?=[a-z])', 'i'));
+  const minRating = text.match(/\b([1-5](?:\.\d)?)\s*(?:\+?\s*stars?|\+)/)?.[1];
+  return {
+    q: requestedDish ?? place, restaurantName: place, cuisine, spice, diet,
+    excludeAllergens: excluded.length ? [...new Set(excluded)] : undefined,
+    budget: cost !== null ? cost : undefined, maxEtaMinutes: time ? Number(time[1]) : undefined,
+    quantity: count && !specificName?.startsWith(count[1] + ' ') ? quantityValue(count[1]) : undefined,
+    sort: /\b(cheap(?:est)?|lowest price|affordable)\b/.test(text) ? 'price' :
+      /\b(fast(?:est)?|quick(?:est)?)\b/.test(text) ? 'eta' : undefined,
+    minRating: minRating ? Number(minRating) : undefined,
+  };
+}
+
+const bedrockPlan = z.object({
+  dish: z.string().max(60).nullable(),
+  cuisine: z.enum(['North Indian', 'South Indian', 'Biryani', 'Indo-Chinese', 'Pizza']).nullable(),
+  spice: z.enum(['mild', 'medium', 'spicy']).nullable(),
+});
+
+async function interpret(message) {
+  const key = process.env.GENIE_BEDROCK_API_KEY;
+  if (!key) return null;
+  const endpoint = 'https://bedrock-runtime.' + (process.env.GENIE_BEDROCK_REGION || 'us-east-1') + '.amazonaws.com';
+  const model = process.env.GENIE_BEDROCK_MODEL || 'us.amazon.nova-lite-v1:0';
+  try {
+    const response = await fetch(endpoint + '/model/' + encodeURIComponent(model) + '/converse', {
+      method: 'POST', signal: AbortSignal.timeout(4500),
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        system: [{ text: 'Classify a food preference. Return JSON only with keys dish, cuisine, spice. Use null for any field the user did not request. Cuisine must be North Indian, South Indian, Biryani, Indo-Chinese or Pizza. Spice must be mild, medium or spicy. Never infer permission to order.' }],
+        messages: [{ role: 'user', content: [{ text: message }] }],
+        inferenceConfig: { maxTokens: 150, temperature: 0 },
+      }),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const output = data.output.message.content.map(part => part.text || '').join('').replace(/^```(?:json)?|\s*```$/gi, '');
+    const parsed = bedrockPlan.parse(JSON.parse(output));
+    return { q: parsed.dish ?? undefined, cuisine: parsed.cuisine ?? undefined, spice: parsed.spice ?? undefined };
+  } catch {
+    return null;
+  }
+}
+
+function merge(first, second) {
+  return { ...first, ...Object.fromEntries(Object.entries(second).filter(([, value]) => value !== undefined)) };
+}
+function editLimits(plan) {
+  const { budget, diet, excludeAllergens, maxEtaMinutes } = plan;
+  return { budget, diet, excludeAllergens, maxEtaMinutes };
+}
+function quote(preview) {
+  const { cart } = preview;
+  const items = cart.lines.map(line => line.quantity + ' × ' + line.name).join(', ');
+  return items + ' · ' + rupees(cart.total) + ' including delivery · about ' + cart.etaMinutes +
+    ' min. Deliver to ' + cart.profile.address + '. ' +
+    (preview.requiresSecondConfirmation
+      ? 'This is over ₹2,000. Say yes to review it once more.'
+      : 'Say yes to place the order.');
+}
+
+export async function runGenie({ store, commerce, userId, message, action, emit = () => {} }) {
+  const session = await connectGenie(commerce, userId);
+  const call = async (name, args = {}) => {
+    emit('tool', { name, state: 'running' });
+    try {
+      const data = await session.call(name, args);
+      emit('tool', { name, state: 'done' });
+      return data;
+    } catch (error) {
+      emit('tool', { name, state: 'failed', code: error.code });
+      throw error;
+    }
+  };
+  const save = data => store.mutate(userId, state => { state.chat = data; });
+  const answer = (text, extra = {}) => {
+    for (const chunk of text.match(/\S+\s*|\s+/g) ?? []) emit('text', { delta: chunk });
+    emit('result', { text, ...extra });
+    return { text, ...extra };
+  };
+  const preview = async (id) => {
+    const data = await call('preview_order', id ? { previousConfirmationId: id } : {});
+    await save({ pending: { id: data.confirmationId, second: data.requiresSecondConfirmation } });
+    return answer(quote(data), { preview: data.cart, awaitingConfirmation: true,
+      confirmationStage: data.confirmationStage });
+  };
+
+  try {
+    const { chat, profile } = await store.read(userId);
+    const text = simplify(message ?? '');
+    if (!action && positive.test(text)) {
+      if (!chat?.pending) return answer('There is no current order preview. Would you like me to review your cart?');
+      await save(null);
+      if (chat.pending.second) return await preview(chat.pending.id);
+      const order = await call('place_order', { confirmationId: chat.pending.id });
+      return answer('Order placed for ' + rupees(order.total) + '. I’ll show its delivery progress here.', { order });
+    }
+    if (!action && negative.test(text)) {
+      await save(null);
+      return answer('I’ll keep the items in your cart. You can review them again whenever you’re ready.');
+    }
+    if (!action && /\b(track|status|where(?:'s| is) my order)\b/.test(text)) {
+      const order = await call('track_order', {});
+      return answer('Your order is ' + order.status.toLowerCase().replaceAll('_', ' ') + '.', { order });
+    }
+    const cancel = text.match(/\bcancel (?:my |the |last )?(?:([a-f0-9-]{36}) )?order\b/);
+    if (!action && cancel) {
+      await save(null);
+      const order = await call('cancel_order', { orderId: cancel[1] });
+      return answer('Your order was cancelled.', { order });
+    }
+    if (!action && /\b(?:my usual|reorder|last meal)\b/.test(text)) {
+      await save(null);
+      const previous = await call('track_order');
+      if (previous.status === 'CANCELLED') return answer('Your most recent order was cancelled. What would you like this time?');
+      const current = await call('view_cart');
+      if (current.lines.length) return answer('Your cart already has items. Would you like to review it before reordering?');
+      const items = previous.lines.map(line => ({ ...line, restaurantName: line.restaurantName }));
+      await save({ options: items, plan: {} });
+      return answer('Last time you ordered ' + items.map(line => line.name).join(', ') + '. Choose an item to add it again.', { options: items });
+    }
+
+    await save(null);
+    if (action?.type === 'preview' || /^(?:preview|checkout|review|show)(?: (?:my|the|order)?)? ?(?:cart|order)?[.!]*$/.test(text) ||
+        /^(?:place|confirm) my order[.!]*$/.test(text)) return await preview();
+
+    const pick = text.match(/^(?:(?:add|order|choose)\s+)?(?:option\s+)?(first|second|third|[1-3])(?:\s+one)?[.!]*$/);
+    if (action?.type === 'select' || (pick && chat?.options)) {
+      const index = { first: 0, second: 1, third: 2 }[pick?.[1]] ?? Number(pick?.[1]) - 1;
+      const option = action ? chat?.options?.find(candidate => candidate.id === action.dishId) : chat.options[index];
+      if (!option) return answer('Those options have expired. What would you like to look for?');
+      await call('add_to_cart', { dishId: option.id, quantity: chat.plan.quantity, ...editLimits(chat.plan) });
+      return await preview();
+    }
+
+    const set = text.match(new RegExp('(?:make (?:it|that)|change (?:it|that) to|set (?:it|quantity) to)\\s+' + quantityPattern + '\\b'));
+    const swap = text.match(/\b(?:swap|replace|change)\s+(?:the\s+)?(.*?)\s+(?:for|with|to)\s+(.+)/i);
+    const remove = text.match(/^(?:please )?remove\s+(?:the\s+)?(.+)/);
+    if (action?.type === 'quantity' || action?.type === 'remove' || set || swap || remove) {
+      const cart = await call('view_cart');
+      const line = action ? cart.lines.find(row => row.id === action.dishId) :
+        cart.lines.length === 1 ? cart.lines[0] :
+          cart.lines.find(row => normalize(row.name).includes(normalize(swap?.[1] ?? remove?.[1] ?? '_')));
+      if (!line) return answer('Which item in your cart should I change?');
+      if (remove || action?.type === 'remove' || action?.quantity === 0 || (set && quantityValue(set[1]) === 0)) {
+        const updated = await call('add_to_cart', { dishId: line.id, operation: 'remove' });
+        return updated.lines.length ? await preview() : answer('Your cart is empty now.');
+      }
+      if (swap) {
+        const { q, spice, ...constraints } = parseRequest(swap[2]);
+        const { dishes: matches } = await call('get_menu', {
+          restaurantId: line.restaurantId, q, spice: spice ?? (swap[2].includes('less') ? 'mild' : undefined),
+          ...constraints, quantity: line.quantity,
+        });
+        const replacement = matches.find(dish => dish.id !== line.id);
+        if (!replacement) return answer('I couldn’t find a suitable replacement at that restaurant. Which dish would you like instead?');
+        await call('add_to_cart', { dishId: replacement.id, replaceDishId: line.id, quantity: line.quantity, ...editLimits(constraints) });
+      } else {
+        await call('add_to_cart', { dishId: line.id, operation: 'set', quantity: action?.quantity ?? quantityValue(set[1]) });
+      }
+      return await preview();
+    }
+
+    const current = parseRequest(text);
+    let plan = merge(chat?.clarifying?.plan, current);
+    const explicit = ordersWord.test(text) || chat?.clarifying?.explicit;
+    if (!plan.q && !plan.cuisine && !plan.spice && !plan.diet && !plan.budget && !plan.maxEtaMinutes) {
+      const fallback = await interpret(text);
+      if (fallback) plan = merge(plan, fallback);
+    }
+    if (plan.budget !== undefined && (plan.budget < 26 || plan.budget > 50000)) {
+      return answer('What budget should I use, including the ₹25 delivery fee?');
+    }
+    if (plan.quantity !== undefined && (plan.quantity < 1 || plan.quantity > 30)) {
+      return answer('How many portions would you like, from 1 to 30?');
+    }
+    if (plan.maxEtaMinutes !== undefined && (plan.maxEtaMinutes < 1 || plan.maxEtaMinutes > 240)) {
+      return answer('What delivery window should I use, up to 240 minutes?');
+    }
+    const { restaurantName, ...filters } = plan;
+    // An explicit dish request never falls back to an unrelated food. Only names and structured fields cross into Genie.
+    const foodCue = plan.q || plan.cuisine || plan.spice || plan.diet || plan.budget || plan.maxEtaMinutes || plan.sort;
+    if (!foodCue) {
+      await save({ clarifying: { plan, explicit } });
+      return answer('What are you in the mood for, or what budget should I use?');
+    }
+    const result = await call('search_restaurants', filters);
+    const choices = result.restaurants.filter(row => !restaurantName || normalize(row.name) === restaurantName)
+      .flatMap(row => row.matchingDishes.map(dish => ({ ...dish, restaurantName: row.name })));
+    const cap = Math.min(plan.budget ?? Infinity, profile.budget);
+    if (!choices.length) return answer('I couldn’t find an available match within your preferences and ' + rupees(cap) +
+      ' budget. Would you like to try a different dish or delivery time?');
+    if (explicit) {
+      const best = choices[0];
+      await call('add_to_cart', { dishId: best.id, quantity: plan.quantity, ...editLimits(plan) });
+      return await preview();
+    }
+    const options = [...new Map(choices.map(dish => [dish.name.split(' · ')[0], dish])).values()].slice(0, 3);
+    await save({ options, plan });
+    return answer('I found ' + (options.length === 1 ? 'one option' : options.length + ' options') +
+      ' in ' + profile.city + '. Choose one to add it to your cart.', { options });
+  } catch (error) {
+    if (!(error instanceof DomainError)) throw error;
+    return answer(error.message, { code: error.code });
+  } finally {
+    await session.close();
+  }
+}
