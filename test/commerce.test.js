@@ -74,6 +74,28 @@ test('write guardrails block allergens, diet, closed restaurants and all-in budg
   assert.equal((await a.call('view_cart')).total, 0);
 });
 
+test('a chat allergy disclosure invalidates an earlier MCP preview and blocks later checkout', async t => {
+  const a = await account({ allergens: [] });
+  t.after(a.close);
+  await a.call('add_to_cart', { dishId: paneer });
+  const old = await a.call('preview_order');
+
+  const response = await post('/api/chat', { message: 'I have peanut and milk allergies.' }, {
+    Authorization: 'Bearer ' + a.token,
+  });
+  assert.equal(response.status, 200);
+  await response.text();
+
+  await assert.rejects(a.call('place_order', { confirmationId: old.confirmationId }), code('invalid_confirmation'));
+  await assert.rejects(a.call('preview_order'), code('allergen_violation'));
+  await assert.rejects(a.call('add_to_cart', { dishId: 'r-1-1-d9-1' }), code('allergen_violation'));
+  const search = await a.call('search_restaurants', { q: 'Paneer Tikka Bowl' });
+  assert.deepEqual(search.restaurants, []);
+  await a.call('add_to_cart', { dishId: paneer, operation: 'remove' });
+  await a.call('add_to_cart', { dishId: rice });
+  assert.equal((await a.call('preview_order')).cart.lines[0].id, rice);
+});
+
 test('cart edits invalidate existing confirmation, and competing placements create one order', async t => {
   const a = await account();
   t.after(a.close);

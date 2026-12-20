@@ -88,6 +88,10 @@ function scopeFilters(input) {
   return { ...input, diet: input.veg && !['jain', 'veg'].includes(input.diet) ? 'veg' : input.diet };
 }
 
+function orderingProfile({ profile, chatAllergens = [] }) {
+  return { ...profile, allergens: [...new Set([...profile.allergens, ...chatAllergens])] };
+}
+
 function readCart(state) {
   const { profile, cart } = state;
   const lines = cart.lines.map(line => {
@@ -106,7 +110,8 @@ function readCart(state) {
 }
 
 function validateCart(state) {
-  const { cart, profile } = state;
+  const { cart } = state;
+  const profile = orderingProfile(state);
   const limits = cart.limits ?? {};
   for (const line of cart.lines) {
     const dish = dishes.get(line.dishId);
@@ -159,7 +164,7 @@ function editCart(state, input) {
   cart.limits = cart.lines.length ? tighterLimits(cart.limits ?? {}, input) : undefined;
   cart.revision++;
   state.confirmation = null;
-  return validateCart(state);
+  return operation === 'remove' ? readCart(state) : validateCart(state);
 }
 
 const steps = [
@@ -189,9 +194,9 @@ function mustBeCurrent(state, id, now) {
 
 export function createCommerce(store, { clock = Date.now, simulatorScale = 1 } = {}) {
   const handlers = {
-    search_restaurants: async (id, input) => ({ restaurants: search((await store.read(id)).profile, scopeFilters(input)) }),
+    search_restaurants: async (id, input) => ({ restaurants: search(orderingProfile(await store.read(id)), scopeFilters(input)) }),
     get_menu: async (id, input) => {
-      const { profile } = await store.read(id);
+      const profile = orderingProfile(await store.read(id));
       const restaurant = findRestaurant(profile, input.restaurantId);
       return { restaurant: viewRestaurant(restaurant, profile), dishes: filteredMenu(restaurant, profile, scopeFilters(input)) };
     },
@@ -245,14 +250,29 @@ export function createCommerce(store, { clock = Date.now, simulatorScale = 1 } =
       if (!Object.hasOwn(toolDefinitions, name)) throw new DomainError('unknown_tool', 'Unknown commerce operation.', 404);
       return handlers[name](id, toolDefinitions[name].input.parse(args));
     },
+    recordAllergyDisclosure(id, allergens) {
+      return store.mutate(id, state => {
+        const existing = orderingProfile(state).allergens;
+        const additions = allergens.filter(name => !existing.includes(name));
+        if (!additions.length) return;
+        state.chatAllergens = [...(state.chatAllergens ?? []), ...additions];
+        state.cart.revision++;
+        state.confirmation = null;
+      });
+    },
     updateProfile(id, profile) {
       return store.mutate(id, state => {
         const previous = state.profile;
         state.profile = profile;
+        if (previous.allergens.length !== profile.allergens.length ||
+            previous.allergens.some(name => !profile.allergens.includes(name))) {
+          delete state.chatAllergens;
+        }
         if (previous.city !== profile.city || previous.latitude !== profile.latitude || previous.longitude !== profile.longitude) {
           state.cart.lines = [];
         }
-        state.cart.lines = state.cart.lines.filter(line => !constraintIssue(dishes.get(line.dishId), profile));
+        const effectiveProfile = orderingProfile(state);
+        state.cart.lines = state.cart.lines.filter(line => !constraintIssue(dishes.get(line.dishId), effectiveProfile));
         if (!state.cart.lines.length) delete state.cart.limits;
         if (readCart(state).total > profile.budget) state.cart = { lines: [], revision: state.cart.revision };
         state.cart.revision++;

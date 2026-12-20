@@ -9,6 +9,12 @@ const restaurantNames = [...new Set([...restaurants.values()].map(row => row.nam
 const keywords = /\b(paneer|pizza|biryani|dosa|idli|noodles|momos|rice|roti|dal|tofu|chicken|thali)\b/i;
 const exclusion = /\b(?:no|avoid|without|exclude|allergic to|allergy to)\s+([\w, &-]+?)(?=[.!?;]|\b(?:under|within|from|for|i am|i'm|and i|please|arriv)\b|$)/gi;
 const ingredient = /\b(tree nuts?|peanuts?|groundnuts?|moongfali|nuts|milk|dairy|eggs?|wheat|gluten|soy(?:a)?|sesame|mustard|cashews?|almonds?|shellfish|fish)\b/gi;
+const ingredientList = ingredient.source + '(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+(?:and|or|&)\\s+)' + ingredient.source + ')*';
+const allergyDeclarations = [
+  new RegExp('\\b(?:allergic to|allerg(?:y|ies)\\s*(?:to|include|:))\\s*(' + ingredientList + ')', 'gi'),
+  new RegExp('(' + ingredientList + ')\\s+(?:allerg(?:y|ies)|intolerances?)\\b', 'gi'),
+];
+const freeOf = new RegExp('(' + ingredient.source + ')\\s*[- ]free\\b', 'gi');
 const numberWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const positive = /^(?:yes(?: please|, please| place it|, place it)?|confirm(?: order)?|place (?:it|the order)|go ahead|haan|ha)[.! ]*$/i;
 const negative = /^(?:no(?: thanks)?|not yet|stop|decline)[.! ]*$/i;
@@ -20,16 +26,24 @@ const quantityPattern = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|
 const literalName = text => dishNames.find(name => text.includes(name));
 const ordersWord = /\b(order|add|buy|get me|i(?:'d| would) like|put|le aao|mangwa)\b/i;
 
+const allergensIn = phrase => [...phrase.matchAll(ingredient)].map(([name]) => allergen(name));
+function declaredAllergens(text) {
+  const names = allergyDeclarations.flatMap(pattern => [...text.matchAll(pattern)]
+    .filter(match => !/\b(?:no|not|without)\s+$/.test(text.slice(0, match.index)))
+    .flatMap(([, phrase]) => allergensIn(phrase)));
+  return [...new Set(names)];
+}
+
 export function parseRequest(message) {
   const text = simplify(message);
   const budget = text.match(/\b(under|less than|below|up to|max(?:imum)?|budget(?: of| is)?|within)\s*(?:₹|rs\.?\s*|inr\s*)?\s*([\d,]+)(?![\d,])(?!\s*(?:min(?:ute)?s?|m\b))/i);
   const cost = budget && Number(budget[2].replaceAll(',', '')) - (/under|below|less/.test(budget[1]) ? 1 : 0);
   const time = text.match(/\b(?:within|in|under|by|less than|arrives in)\s*(\d{1,3})\s*(?:minutes?|mins?|m\b)/i);
-  const excluded = [...text.matchAll(exclusion)].flatMap(match => [...match[1].matchAll(ingredient)].map(item => allergen(item[0])));
-  const freeOf = /\b([a-z]+)\s*[- ]free\b/g;
-  for (const [, name] of text.matchAll(freeOf)) {
-    if ([...name.matchAll(ingredient)].length) excluded.push(allergen(name));
-  }
+  const excluded = [
+    ...declaredAllergens(text),
+    ...[...text.matchAll(exclusion)].flatMap(([, phrase]) => allergensIn(phrase)),
+    ...[...text.matchAll(freeOf)].map(([, name]) => allergen(name)),
+  ];
   const diet = /\bjain\b/.test(text) ? 'jain' :
     /\b(eggetarian|egg vegetarian)\b/.test(text) ? 'eggetarian' :
       /\bnon[ -]?veg(?:etarian)?\b/.test(text) ? 'nonveg' :
@@ -136,6 +150,8 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
   try {
     const { chat, profile } = await store.read(userId);
     const text = simplify(message ?? '');
+    const disclosed = declaredAllergens(text);
+    if (disclosed.length) await commerce.recordAllergyDisclosure(userId, disclosed);
     if (!action && positive.test(text)) {
       if (!chat?.pending) return answer('There is no current order preview. Would you like me to review your cart?');
       await save(null);
@@ -230,6 +246,7 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     const foodCue = plan.q || plan.cuisine || plan.spice || plan.diet || plan.budget || plan.maxEtaMinutes || plan.sort;
     if (!foodCue) {
       await save({ clarifying: { plan, explicit } });
+      if (disclosed.length) return answer('I’ll exclude ' + disclosed.join(', ') + '. What would you like to eat?');
       return answer('What are you in the mood for, or what budget should I use?');
     }
     const result = await call('search_restaurants', filters);

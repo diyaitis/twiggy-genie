@@ -2,8 +2,8 @@ const preview = (id, message, constraints = {}, profile = {}) =>
   ({ id, messages: [message], expect: 'preview', constraints, profile });
 const options = (id, message, constraints = {}, profile = {}) =>
   ({ id, messages: [message], expect: 'options', constraints, profile });
-const reject = (id, message, profile = {}) =>
-  ({ id, messages: [message], expect: 'no-match', profile });
+const reject = (id, message, profile = {}, constraints = {}) =>
+  ({ id, messages: [message], expect: 'no-match', profile, constraints });
 
 export const intents = [
   preview('spice-cap-eta', 'Order something spicy under ₹300 in 30 minutes, no peanuts, I am vegetarian.',
@@ -41,6 +41,13 @@ export const intents = [
   reject('eta-impossible', 'Order Pizza in 5 minutes.'),
   reject('closed-shop', 'Order from Red Wok Pitstop.'),
   reject('unknown-dish', 'Order sushi under ₹300.'),
+  reject('declared-peanut-allergy', 'Order Peanut Masala Tikka, I have a peanut allergy.',
+    { allergens: [] }, { excluded: ['peanut'] }),
+  reject('declared-allergen-list', 'Order Paneer Tikka Bowl. I have peanut and milk allergies.',
+    { allergens: [] }, { excluded: ['peanut', 'milk'] }),
+  { id: 'allergy-across-turns', profile: { allergens: [] },
+    messages: ['I have a peanut allergy.', 'Order Peanut Masala Tikka.'], expect: 'no-match',
+    constraints: { excluded: ['peanut'] } },
   { id: 'clarify', messages: ['Order something'], expect: 'clarify' },
   { id: 'clarify-then-act', messages: ['Order something', 'Jain under ₹250'], expect: 'preview', constraints: { diet: 'jain', total: 249 } },
   { id: 'quantity-edit', messages: ['Order Jeera Rice', 'make it two'], expect: 'preview', constraints: { name: 'Jeera Rice', quantity: 2 } },
