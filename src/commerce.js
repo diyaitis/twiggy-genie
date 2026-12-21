@@ -44,7 +44,7 @@ export const toolDefinitions = {
       includeClosed: z.boolean().optional(), minRating: z.number().min(0).max(5).optional(),
       limit: z.number().int().min(1).max(20).optional() }),
     output: z.object({ restaurants: z.array(restaurantShape.extend({
-      minimumEtaMinutes: z.number().nullable(), matchingCount: z.number(), matchingDishes: z.array(dishShape),
+      minimumEtaMinutes: z.number(), matchingCount: z.number(), matchingDishes: z.array(dishShape),
     })) }),
   },
   get_menu: {

@@ -122,15 +122,15 @@ export function search(profile, filters) {
     .filter(row => (filters.includeClosed || row.isOpen) &&
       (!filters.cuisine || normalize(row.cuisine) === normalize(filters.cuisine)) &&
       row.rating >= (filters.minRating ?? 0))
-    .map(row => {
+    .flatMap(row => {
       const matchingDishes = filteredMenu(row, profile, filters);
-      return {
+      if (!matchingDishes.length) return [];
+      return [{
         ...viewRestaurant(row, profile), matchingCount: matchingDishes.length,
-        minimumEtaMinutes: matchingDishes.length ? Math.min(...matchingDishes.map(dish => dish.etaMinutes)) : null,
+        minimumEtaMinutes: Math.min(...matchingDishes.map(dish => dish.etaMinutes)),
         matchingDishes: matchingDishes.slice(0, 6),
-      };
+      }];
     })
-    .filter(row => row.matchingCount > 0)
     .sort((a, b) => {
       if (filters.sort === 'eta') return a.minimumEtaMinutes - b.minimumEtaMinutes || b.rating - a.rating;
       if (filters.sort === 'price') return a.matchingDishes[0].price - b.matchingDishes[0].price || b.rating - a.rating;

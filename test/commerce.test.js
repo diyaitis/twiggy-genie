@@ -60,6 +60,8 @@ test('official Streamable HTTP client sees all eight schemas; bearer is required
     'preview_order', 'place_order', 'track_order', 'cancel_order',
   ]);
   assert.ok(tools.every(tool => tool.inputSchema.properties && tool.outputSchema.properties));
+  const search = tools.find(tool => tool.name === 'search_restaurants');
+  assert.equal(search.outputSchema.properties.restaurants.items.properties.minimumEtaMinutes.type, 'number');
 });
 
 test('search respects both profile and request limits, and does not expose descriptions', async t => {
