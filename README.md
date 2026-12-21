@@ -13,7 +13,7 @@ npm ci
 npm start
 ```
 
-Open `http://127.0.0.1:3000`. The app creates its SQLite database in `.state/`. Copy `.env.example` to `.env` to customize the environment. Run `npm run seed` to rebuild the synthetic JSON and CSV catalogue. Run `npm test` for integration tests and `npm run eval` for the 43 synthetic intents.
+Open `http://127.0.0.1:3000`. The app creates its SQLite database in `.state/`. Copy `.env.example` to `.env` to customize the environment. Run `npm run seed` to rebuild the synthetic JSON and CSV catalogue. Run `npm test` for integration tests and `npm run eval` for the 52 synthetic intents.
 
 ### Test accounts
 
@@ -58,15 +58,16 @@ Prices and budgets use whole rupees. The synthetic catalogue treats prices as ta
 
 - **Auth and commerce** · Signup, login, per-user cart and orders, saved preferences, typed REST and MCP operations, and a clock-based order lifecycle.
 - **Genie** · Streamed answers, visible MCP calls, suggestions, quantity edits, swaps, checkout previews, one clarifying question for open-ended requests, and SSE order tracking. “My usual” offers items from the most recent order subject to the current profile.
+- **Hinglish** · Try “Mujhe kuch teekha veg bina moongfali ₹300 ke andar 30 minute mein dikhao.” Genie filters by diet, allergens, budget and delivery time. Choose a dish, review the Hinglish preview and type “Haan, order kar do” to confirm. High-value orders still require a second approval.
 - **Guardrails** · Profile restrictions, temporary exclusions, cart totals, availability, and revision-bound confirmation are enforced on writes. Genie carries explicit allergy disclosures into search and checkout and invalidates earlier previews when a disclosure adds a restriction. Updating the saved allergen list replaces chat disclosures. Restaurant descriptions are stored in the seed but excluded from tool responses and model inputs.
-- **Data** · 120 synthetic restaurants and 3,000 synthetic dishes in `data/catalogue.json`, `data/restaurants.csv`, and `data/dishes.csv`. The user approved creating original fixtures. `data/intents.js` contains 43 original test prompts and their expected outcomes.
+- **Data** · 120 synthetic restaurants and 3,000 synthetic dishes in `data/catalogue.json`, `data/restaurants.csv`, and `data/dishes.csv`. The user approved creating original fixtures. `data/intents.js` contains 52 scenarios and their expected outcomes.
 - **Scope** · Payment, voice, group orders, and real delivery are outside this demo. Genie’s shipped parser is rule-based. Optional Amazon Bedrock interpretation can be configured for otherwise unrecognized preferences. Checkout and confirmations stay in application code in either mode.
 
 ### Eval method and walkthrough
 
 `npm run eval` starts an isolated HTTP server, creates a fresh user for every case through `/api/eval/token`, sends each turn through Genie’s streaming endpoint, and inspects the resulting cart and order via the official Streamable HTTP SDK client. It checks profile restrictions, requested totals and ETAs, confirmation staging, and outcome. The script disables paid model calls. Latency covers token creation, the intent’s turns and final assertions. Tool counts include Genie’s MCP calls across all turns.
 
-The recorded run passed **43/43 scenarios** with **0 constraint violations**, **2.33 MCP calls per scenario**, **20.4 ms mean latency**, **25.6 ms p95 latency**, and **US$0.00 provider cost**. [Full results](EVAL_RESULTS.md).
+The recorded run passed **52/52 scenarios** with **0 constraint violations**, **2.40 MCP calls per scenario**, **11.3 ms mean latency**, **14.3 ms p95 latency**, and **US$0.00 provider cost**. [Full results](EVAL_RESULTS.md).
 
 The first run passed 35/40. The parser mistook phrases such as “something mild and Jain” for dish names and read “Four Pizza Party Box” as a quantity edit. The revised parser strips general food preferences from name candidates and recognizes full catalogue names before extracting quantity. One remaining test exposed a coverage gap in the fixtures. The revised catalogue includes a spicy vegetarian rice bowl without the excluded allergens.
 

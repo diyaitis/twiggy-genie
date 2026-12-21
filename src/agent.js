@@ -16,8 +16,8 @@ const allergyDeclarations = [
 ];
 const freeOf = new RegExp('(' + ingredient.source + ')\\s*[- ]free\\b', 'gi');
 const numberWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
-const positive = /^(?:yes(?: please|, please| place it|, place it)?|confirm(?: order)?|place (?:it|the order)|go ahead|haan|ha)[.! ]*$/i;
-const negative = /^(?:no(?: thanks)?|not yet|stop|decline)[.! ]*$/i;
+const positive = /^(?:yes(?: please|, please| place it|, place it)?|confirm(?: order)?|place (?:it|the order)|go ahead|ha(?:an)?(?:,?\s+order kar do)?|हाँ(?:,?\s+ऑर्डर करो)?)[.! ]*$/i;
+const negative = /^(?:no(?: thanks)?|not yet|stop|decline|nahi|nahin|नहीं)[.! ]*$/i;
 const money = new Intl.NumberFormat('en-IN');
 const rupees = value => '₹' + money.format(value);
 const simplify = value => value.toLowerCase().replace(/[’‘]/g, "'").trim();
@@ -25,8 +25,25 @@ const quantityValue = value => /^\d+$/.test(value) ? Number(value) : numberWords
 const quantityPattern = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)';
 const literalName = text => dishNames.find(name => text.includes(name));
 const ordersWord = /\b(order|add|buy|get me|i(?:'d| would) like|put|le aao|mangwa)\b/i;
-const browsing = /\b(?:find|show|suggest|recommend)\b/i;
-const alternateDish = /\b(?:something else|anything else|other options)\b/i;
+const browsing = /\b(?:find|show|suggest|recommend|dikhao|batao)\b/i;
+const alternateDish = /\b(?:something else|anything else|other options|aur kuch|kuch aur)\b/i;
+const hinglishWords = /\b(?:mujhe|bina|rupaye|chahiye|t(?:ee?|i)kh[ai]|mangwa|manga|dikhao|mein|ke andar)\b/i;
+
+function requestText(message) {
+  return simplify(message)
+    .replace(/\b(?:mujhe|chahiye|dikhao|batao)\b/g, ' ')
+    .replace(/\bkam t(?:ee?|i)kh[ai]\b/g, 'mild')
+    .replace(/\bt(?:ee?|i)kh[ai]\b/g, 'spicy')
+    .replace(/\bbina\b/g, 'without')
+    .replace(/\b(?:shakahari|shaakahari)\b/g, 'vegetarian')
+    .replace(/\b(?:mangwa do|manga do|mangwao|order kar do|le aao)\b/g, 'order')
+    .replace(/\b(\d{1,3})\s*(?:mins?|minutes?|minat)\s*(?:ke andar|mein|me)\b/g, 'within $1 minutes')
+    .replace(/(?:₹\s*)?(\d[\d,]*)(?:\s*(?:rupay[ae]|rupees?|rs\.?))?\s+(ke andar|se kam|tak)\b/g,
+      (_, amount, limit) => (limit === 'tak' ? 'up to ₹' : 'under ₹') + amount)
+    .replace(new RegExp('(' + ingredientList + ')\\s+(?:nahi|nahin)\\b', 'gi'), 'without $1')
+    .replace(new RegExp('(' + ingredientList + ')\\s+se\\s+allerg(?:y|ies)\\b', 'gi'), '$1 allergy')
+    .trim();
+}
 
 const allergensIn = phrase => [...phrase.matchAll(ingredient)].map(([name]) => allergen(name));
 function declaredAllergens(text) {
@@ -37,7 +54,7 @@ function declaredAllergens(text) {
 }
 
 export function parseRequest(message) {
-  const text = simplify(message);
+  const text = requestText(message);
   const budget = text.match(/\b(under|less than|below|up to|max(?:imum)?|budget(?: of| is)?|within)\s*(?:₹|rs\.?\s*|inr\s*)?\s*([\d,]+)(?![\d,])(?!\s*(?:min(?:ute)?s?|m\b))/i);
   const cost = budget && Number(budget[2].replaceAll(',', '')) - (/under|below|less/.test(budget[1]) ? 1 : 0);
   const time = text.match(/\b(?:within|in|under|by|less than|arrives in)\s*(\d{1,3})\s*(?:minutes?|mins?|m\b)/i);
@@ -119,9 +136,15 @@ function continuePlan(previous, current, changeDish = false) {
   const excluded = [...new Set([...(previous.excludeAllergens ?? []), ...(current.excludeAllergens ?? [])])];
   return { ...merge(prior, current), excludeAllergens: excluded.length ? excluded : undefined };
 }
-function quote(preview) {
+function quote(preview, hinglish) {
   const { cart } = preview;
   const items = cart.lines.map(line => line.quantity + ' × ' + line.name).join(', ');
+  if (hinglish) {
+    return items + ' · delivery ke saath ' + rupees(cart.total) + ' · lagbhag ' + cart.etaMinutes +
+      ' min. Address: ' + cart.profile.address + '. ' +
+      (preview.requiresSecondConfirmation ? 'Total ₹2,000 se zyada hai. Dobara review ke liye haan bolo.' :
+        'Order place karne ke liye haan bolo.');
+  }
   return items + ' · ' + rupees(cart.total) + ' including delivery · about ' + cart.etaMinutes +
     ' min. Deliver to ' + cart.profile.address + '. ' +
     (preview.requiresSecondConfirmation
@@ -148,24 +171,27 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     emit('result', { text, ...extra });
     return { text, ...extra };
   };
-  const preview = async (id) => {
+  const preview = async (id, hinglish) => {
     const data = await call('preview_order', id ? { previousConfirmationId: id } : {});
-    await save({ pending: { id: data.confirmationId, second: data.requiresSecondConfirmation } });
-    return answer(quote(data), { preview: data.cart, awaitingConfirmation: true,
+    await save({ pending: { id: data.confirmationId, second: data.requiresSecondConfirmation }, hinglish });
+    return answer(quote(data, hinglish), { preview: data.cart, awaitingConfirmation: true,
       confirmationStage: data.confirmationStage });
   };
 
   try {
     const { chat, profile } = await store.read(userId);
     const text = simplify(message ?? '');
-    const disclosed = declaredAllergens(text);
+    const normalizedRequest = requestText(text);
+    const hinglish = hinglishWords.test(text) || chat?.hinglish === true;
+    const disclosed = declaredAllergens(normalizedRequest);
     if (disclosed.length) await commerce.recordAllergyDisclosure(userId, disclosed);
     if (!action && positive.test(text)) {
       if (!chat?.pending) return answer('There is no current order preview. Would you like me to review your cart?');
       await save(null);
-      if (chat.pending.second) return await preview(chat.pending.id);
+      if (chat.pending.second) return await preview(chat.pending.id, hinglish);
       const order = await call('place_order', { confirmationId: chat.pending.id });
-      return answer('Order placed for ' + rupees(order.total) + '. I’ll show its delivery progress here.', { order });
+      return answer(hinglish ? 'Order place ho gaya · ' + rupees(order.total) + '. Delivery ka status yahin dikhega.' :
+        'Order placed for ' + rupees(order.total) + '. I’ll show its delivery progress here.', { order });
     }
     if (!action && negative.test(text)) {
       await save(null);
@@ -188,13 +214,13 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       const current = await call('view_cart');
       if (current.lines.length) return answer('Your cart already has items. Would you like to review it before reordering?');
       const items = previous.lines.map(line => ({ ...line, restaurantName: line.restaurantName }));
-      await save({ options: items, plan: {} });
+      await save({ options: items, plan: {}, hinglish });
       return answer('Last time you ordered ' + items.map(line => line.name).join(', ') + '. Choose an item to add it again.', { options: items });
     }
 
     await save(null);
     if (action?.type === 'preview' || /^(?:preview|checkout|review|show)(?: (?:my|the|order)?)? ?(?:cart|order)?[.!]*$/.test(text) ||
-        /^(?:place|confirm) my order[.!]*$/.test(text)) return await preview();
+        /^(?:place|confirm) my order[.!]*$/.test(text)) return await preview(undefined, hinglish);
 
     const pick = text.match(/^(?:(?:add|order|choose)\s+)?(?:option\s+)?(first|second|third|[1-3])(?:\s+one)?[.!]*$/);
     if (action?.type === 'select' || (pick && chat?.options)) {
@@ -202,14 +228,14 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       const option = action ? chat?.options?.find(candidate => candidate.id === action.dishId) : chat.options[index];
       if (!option) return answer('Those options have expired. What would you like to look for?');
       await call('add_to_cart', { dishId: option.id, quantity: chat.plan.quantity, ...editLimits(chat.plan) });
-      return await preview();
+      return await preview(undefined, hinglish);
     }
 
     const current = parseRequest(text);
     const set = text.match(new RegExp('(?:make (?:it|that)|change (?:it|that) to|set (?:it|quantity) to)\\s+' + quantityPattern + '\\b'));
     const swap = text.match(/\b(?:swap|replace|change)\s+(?:the\s+)?(.*?)\s+(?:for|with|to)\s+(.+)/i);
     const remove = text.match(/^(?:please )?remove\s+(?:the\s+)?(.+)/);
-    const resumeEdit = !action && !ordersWord.test(text) && !browsing.test(text) ? chat?.pendingEdit : null;
+    const resumeEdit = !action && !ordersWord.test(normalizedRequest) && !browsing.test(text) ? chat?.pendingEdit : null;
     if (action?.type === 'quantity' || action?.type === 'remove' || set || swap || remove || resumeEdit) {
       const cart = await call('view_cart');
       const target = swap?.[1] ?? remove?.[1] ?? (resumeEdit && !set ? text : '');
@@ -219,12 +245,12 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       const count = action?.quantity ?? (set ? quantityValue(set[1]) : resumeEdit?.quantity);
       const limits = continuePlan(resumeEdit?.limits, editLimits(current));
       if (!line) {
-        if (cart.lines.length && count !== undefined && !action) await save({ pendingEdit: { quantity: count, limits } });
+        if (cart.lines.length && count !== undefined && !action) await save({ pendingEdit: { quantity: count, limits }, hinglish });
         return answer(cart.lines.length ? 'Which item in your cart should I change?' : 'Your cart is empty. What would you like to order?');
       }
       if (remove || action?.type === 'remove' || count === 0) {
         const updated = await call('add_to_cart', { dishId: line.id, operation: 'remove' });
-        return updated.lines.length ? await preview() : answer('Your cart is empty now.');
+        return updated.lines.length ? await preview(undefined, hinglish) : answer('Your cart is empty now.');
       }
       if (swap) {
         const { q, spice, ...replacementPlan } = parseRequest(swap[2]);
@@ -241,13 +267,13 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       } else {
         await call('add_to_cart', { dishId: line.id, operation: 'set', quantity: count, ...limits });
       }
-      return await preview();
+      return await preview(undefined, hinglish);
     }
 
     const previous = chat?.clarifying?.plan ?? chat?.plan;
     let plan = continuePlan(previous, current, alternateDish.test(text));
     const explicit = !/\b(?:do not|don't|never)\s+(?:order|buy|place|add)\b/.test(text) &&
-      (ordersWord.test(text) || (!browsing.test(text) && chat?.clarifying?.explicit));
+      (ordersWord.test(normalizedRequest) || (!browsing.test(text) && chat?.clarifying?.explicit));
     if (!plan.q && !plan.cuisine && !plan.spice && !plan.diet && !plan.budget && !plan.maxEtaMinutes) {
       const fallback = await interpret(text);
       if (fallback) plan = merge(plan, fallback);
@@ -265,7 +291,7 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     // An explicit dish request never falls back to an unrelated food. Only names and structured fields cross into Genie.
     const foodCue = plan.q || plan.cuisine || plan.spice || plan.diet || plan.budget || plan.maxEtaMinutes || plan.sort;
     if (!foodCue) {
-      await save({ clarifying: { plan, explicit } });
+      await save({ clarifying: { plan, explicit }, hinglish });
       if (disclosed.length) return answer('I’ll exclude ' + disclosed.join(', ') + '. What would you like to eat?');
       return answer('What are you in the mood for, or what budget should I use?');
     }
@@ -274,17 +300,17 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       .flatMap(row => row.matchingDishes.map(dish => ({ ...dish, restaurantName: row.name })));
     const cap = Math.min(plan.budget ?? Infinity, profile.budget);
     if (!choices.length) {
-      await save({ clarifying: { plan, explicit } });
+      await save({ clarifying: { plan, explicit }, hinglish });
       return answer('I couldn’t find an available match within your preferences and ' + rupees(cap) +
         ' budget. Would you like to try a different dish or delivery time?');
     }
     if (explicit) {
       const best = choices[0];
       await call('add_to_cart', { dishId: best.id, quantity: plan.quantity, ...editLimits(plan) });
-      return await preview();
+      return await preview(undefined, hinglish);
     }
     const options = [...new Map(choices.map(dish => [dish.name.split(' · ')[0], dish])).values()].slice(0, 3);
-    await save({ options, plan });
+    await save({ options, plan, hinglish });
     return answer('I found ' + (options.length === 1 ? 'one option' : options.length + ' options') +
       ' in ' + profile.city + '. Choose one to add it to your cart.', { options });
   } catch (error) {
