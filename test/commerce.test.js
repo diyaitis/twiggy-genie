@@ -24,6 +24,13 @@ async function account(profile = {}) {
   const { token } = await response.json();
   return { token, ...(await connectMcp(base, token)) };
 }
+async function chat(a, message) {
+  const response = await post('/api/chat', { message }, { Authorization: 'Bearer ' + a.token });
+  assert.equal(response.status, 200);
+  const frame = (await response.text()).split('\n\n').find(packet => packet.startsWith('event: result\n'));
+  assert.ok(frame);
+  return JSON.parse(frame.split('\ndata: ')[1]);
+}
 
 before(async () => {
   app = await createApp({ databaseUrl: null, sqlitePath: ':memory:', clock: () => now });
@@ -94,6 +101,16 @@ test('a chat allergy disclosure invalidates an earlier MCP preview and blocks la
   await a.call('add_to_cart', { dishId: paneer, operation: 'remove' });
   await a.call('add_to_cart', { dishId: rice });
   assert.equal((await a.call('preview_order')).cart.lines[0].id, rice);
+});
+
+test('a quantity clarification can target one item in a multi-item cart', async t => {
+  const a = await account();
+  t.after(a.close);
+  await a.call('add_to_cart', { dishId: paneer });
+  await a.call('add_to_cart', { dishId: rice });
+  assert.match((await chat(a, 'make it two')).text, /Which item/);
+  const result = await chat(a, 'the Jeera Rice');
+  assert.deepEqual(result.preview.lines.map(line => [line.id, line.quantity]), [[paneer, 1], [rice, 2]]);
 });
 
 test('cart edits invalidate existing confirmation, and competing placements create one order', async t => {
