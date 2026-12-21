@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#fbf8f3">
+  <meta name="theme-color" content="#f8f4ed">
   <meta name="description" content="Find a meal that fits your taste, budget and delivery time with Twiggy Genie.">
   <title>Twiggy Genie · What sounds good?</title>
   <link rel="stylesheet" href="/style.css">
@@ -24,9 +24,9 @@
   <main class="wrap">
     <section class="hero" aria-labelledby="headline">
       <div class="hero-text">
-        <div class="label"><span>✦</span> MEET GENIE</div>
         <h1 id="headline">What sounds<br><em>good today?</em></h1>
-        <p>Tell Genie what you’re craving. We’ll find food that fits your taste, budget and timing.</p>
+        <p>Tell Genie what you’re craving, what you’d like to spend, and what to leave out.</p>
+        <a class="hero-action" href="#message">Ask Genie <span aria-hidden="true">↘</span></a>
       </div>
     </section>
     <div class="workspace">
@@ -37,14 +37,14 @@
         </header>
         <div class="messages" id="messages" role="log" aria-label="Conversation" aria-live="polite">
           <div class="welcome">
-            <p class="welcome-title">Hey, I’m Genie.</p>
-            <p>Tell me what you’re craving, how much you’d like to spend, or anything I should leave out.</p>
+            <p class="welcome-title">What can I find for you?</p>
+            <p>Pick a request below or tell me what you’re in the mood for.</p>
           </div>
           <div class="suggestions" aria-label="Try a prompt">
-            <button type="button" data-prompt="Mujhe kuch teekha veg bina moongfali ₹300 ke andar 30 minute mein dikhao">Try in Hinglish</button>
             <button type="button" data-prompt="Find me something spicy under ₹300 in 30 minutes, no peanuts."><span aria-hidden="true">♨</span> Spicy under ₹300</button>
             <button type="button" data-prompt="Find Jain food within 25 minutes."><span aria-hidden="true">❋</span> Jain in 25 min</button>
             <button type="button" data-prompt="Find a mild South Indian meal under ₹250."><span aria-hidden="true">◷</span> Quick South Indian</button>
+            <button type="button" data-prompt="Mujhe kuch teekha veg bina moongfali ₹300 ke andar 30 minute mein dikhao"><span aria-hidden="true">अ</span> Try in Hinglish</button>
           </div>
         </div>
         <form class="compose" id="composer">
@@ -67,7 +67,7 @@
           </div>
         </section>
         <section class="preferences" aria-labelledby="preferences-title">
-          <div class="preferences-head"><h2 id="preferences-title"><span aria-hidden="true">◎</span> Your preferences</h2><button class="link" id="edit-profile" type="button">Edit</button></div>
+          <div class="preferences-head"><h2 id="preferences-title"><span aria-hidden="true">◎</span> Saved preferences</h2><button class="link" id="edit-profile" type="button">Edit</button></div>
           <div class="tags" id="preferences"><span>Vegetarian</span><span>No peanut</span><span>₹500 budget</span></div>
         </section>
       </aside>
