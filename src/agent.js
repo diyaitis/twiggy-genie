@@ -136,6 +136,46 @@ function continuePlan(previous, current, changeDish = false) {
   const excluded = [...new Set([...(previous.excludeAllergens ?? []), ...(current.excludeAllergens ?? [])])];
   return { ...merge(prior, current), excludeAllergens: excluded.length ? excluded : undefined };
 }
+function searchChoices(result, restaurantName) {
+  return result.restaurants.filter(row => !restaurantName || normalize(row.name) === restaurantName)
+    .flatMap(row => row.matchingDishes.map(dish => ({ ...dish, restaurantName: row.name })));
+}
+function orderSuggestions(choices) {
+  const names = new Set();
+  return choices.filter(dish => {
+    const name = dish.name.split(' · ')[0];
+    if (names.has(name)) return false;
+    names.add(name);
+    return true;
+  }).slice(0, 3);
+}
+async function pastDishChoices(orders, profile, plan, usual, call) {
+  const ranked = new Map();
+  for (const order of orders) {
+    for (const line of order.lines) {
+      const restaurant = restaurants.get(line.restaurantId);
+      if (!restaurant?.isOpen || restaurant.city !== profile.city ||
+          (plan.restaurantName && normalize(restaurant.name) !== plan.restaurantName)) continue;
+      const entry = ranked.get(line.id);
+      if (entry) entry.count++;
+      else ranked.set(line.id, { line, count: 1 });
+    }
+    if (!usual && ranked.size) break;
+  }
+
+  const entries = [...ranked.values()];
+  if (usual) entries.sort((a, b) => b.count - a.count);
+  const kitchenIds = [...new Set(entries.map(({ line }) => line.restaurantId))].slice(0, 5);
+  const available = new Map();
+  for (const restaurantId of kitchenIds) {
+    const { restaurant, dishes: menu } = await call('get_menu', {
+      restaurantId, ...editLimits(plan), spice: plan.spice,
+    });
+    if (!restaurant.isOpen) continue;
+    for (const dish of menu) available.set(dish.id, { ...dish, restaurantName: restaurant.name });
+  }
+  return orderSuggestions(entries.map(({ line }) => available.get(line.id)).filter(Boolean));
+}
 function quote(preview, hinglish) {
   const { cart } = preview;
   const items = cart.lines.map(line => line.quantity + ' × ' + line.name).join(', ');
@@ -209,13 +249,29 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     }
     if (!action && /\b(?:my usual|reorder|last meal)\b/.test(text)) {
       await save(null);
-      const previous = await call('track_order');
-      if (previous.status === 'CANCELLED') return answer('Your most recent order was cancelled. What would you like this time?');
+      const previous = (await commerce.listOrders(userId)).filter(order => order.status !== 'CANCELLED');
+      if (!previous.length) return answer('There’s no past order to reorder. What would you like this time?');
       const current = await call('view_cart');
       if (current.lines.length) return answer('Your cart already has items. Would you like to review it before reordering?');
-      const items = previous.lines.map(line => ({ ...line, restaurantName: line.restaurantName }));
-      await save({ options: items, plan: {}, hinglish });
-      return answer('Last time you ordered ' + items.map(line => line.name).join(', ') + '. Choose an item to add it again.', { options: items });
+      const request = continuePlan(chat?.clarifying?.plan ?? chat?.plan, parseRequest(text), true);
+      const plan = { ...editLimits(request), spice: request.spice, restaurantName: request.restaurantName };
+      if (plan.budget !== undefined && (plan.budget < 26 || plan.budget > 50000)) {
+        return answer('What budget should I use, including the ₹25 delivery fee?');
+      }
+      const items = await pastDishChoices(previous, profile, plan, /\bmy usual\b/.test(text), call);
+      if (items.length) {
+        await save({ options: items, plan, hinglish });
+        return answer('These dishes from your past orders fit your current preferences. Choose one to add it again.', { options: items });
+      }
+      const found = await call('search_restaurants', {
+        ...editLimits(plan), spice: plan.spice, q: plan.restaurantName,
+      });
+      const alternatives = orderSuggestions(searchChoices(found, plan.restaurantName));
+      if (!alternatives.length) {
+        return answer('Your past dishes don’t match what’s available under your current preferences. What would you like to try?');
+      }
+      await save({ options: alternatives, plan, hinglish });
+      return answer('Your past dishes don’t fit your current preferences. These alternatives do.', { options: alternatives });
     }
 
     await save(null);
@@ -296,8 +352,7 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       return answer('What are you in the mood for, or what budget should I use?');
     }
     const result = await call('search_restaurants', filters);
-    const choices = result.restaurants.filter(row => !restaurantName || normalize(row.name) === restaurantName)
-      .flatMap(row => row.matchingDishes.map(dish => ({ ...dish, restaurantName: row.name })));
+    const choices = searchChoices(result, restaurantName);
     const cap = Math.min(plan.budget ?? Infinity, profile.budget);
     if (!choices.length) {
       await save({ clarifying: { plan, explicit }, hinglish });

@@ -250,6 +250,11 @@ export function createCommerce(store, { clock = Date.now, simulatorScale = 1 } =
       if (!Object.hasOwn(toolDefinitions, name)) throw new DomainError('unknown_tool', 'Unknown commerce operation.', 404);
       return handlers[name](id, toolDefinitions[name].input.parse(args));
     },
+    async listOrders(id) {
+      const { orders } = await store.read(id);
+      const now = clock();
+      return orders.slice(-20).reverse().map(order => readOrder(order, now, simulatorScale));
+    },
     recordAllergyDisclosure(id, allergens) {
       return store.mutate(id, state => {
         const existing = orderingProfile(state).allergens;

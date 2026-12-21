@@ -149,10 +149,7 @@ export async function createApp(options = {}) {
 
   app.get('/api/cart', auth, async (req, res) => res.json(await commerce.invoke(req.userId, 'view_cart', {})));
   app.get('/api/orders', auth, async (req, res) => {
-    const state = await store.read(req.userId);
-    const orders = await Promise.all(state.orders.slice(-20).reverse().map(row =>
-      commerce.invoke(req.userId, 'track_order', { orderId: row.orderId })));
-    res.json({ orders });
+    res.json({ orders: await commerce.listOrders(req.userId) });
   });
   // Every REST operation and MCP call passes through the same domain guardrails.
   app.post('/api/commerce/:tool', auth, rateLimit(300, 60000), async (req, res) => {

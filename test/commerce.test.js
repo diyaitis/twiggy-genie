@@ -31,6 +31,11 @@ async function chat(a, message) {
   assert.ok(frame);
   return JSON.parse(frame.split('\ndata: ')[1]);
 }
+async function order(a, dishId) {
+  await a.call('add_to_cart', { dishId });
+  const preview = await a.call('preview_order');
+  return a.call('place_order', { confirmationId: preview.confirmationId });
+}
 
 before(async () => {
   app = await createApp({ databaseUrl: null, sqlitePath: ':memory:', clock: () => now });
@@ -111,6 +116,41 @@ test('a quantity clarification can target one item in a multi-item cart', async 
   assert.match((await chat(a, 'make it two')).text, /Which item/);
   const result = await chat(a, 'the Jeera Rice');
   assert.deepEqual(result.preview.lines.map(line => [line.id, line.quantity]), [[paneer, 1], [rice, 2]]);
+});
+
+test('my usual ranks repeat dishes, skips cancelled orders, and rechecks current allergies', async t => {
+  const a = await account({ allergens: [] });
+  t.after(a.close);
+  await order(a, rice);
+  await order(a, rice);
+  await order(a, paneer);
+  const cancelled = await order(a, 'r-1-1-d6-1');
+  await a.call('cancel_order', { orderId: cancelled.orderId });
+
+  const favourites = await chat(a, 'Show my usual.');
+  assert.deepEqual(favourites.options.map(dish => dish.id), [rice, paneer]);
+
+  const updated = await chat(a, 'I have a milk allergy. Show my usual.');
+  assert.deepEqual(updated.options.map(dish => dish.id), [rice]);
+  assert.equal((await a.call('view_cart')).total, 0);
+
+  const reordered = await chat(a, 'choose first');
+  assert.equal(reordered.preview.lines[0].id, rice);
+  assert.equal(reordered.awaitingConfirmation, true);
+  assert.equal(reordered.order, undefined);
+});
+
+test('reorder offers alternate dishes when the previous dish cannot meet current constraints', async t => {
+  const a = await account({ allergens: [] });
+  t.after(a.close);
+  await order(a, paneer);
+
+  const result = await chat(a, 'I have a milk allergy. Reorder under ₹150.');
+  assert.match(result.text, /alternatives/);
+  assert.ok(result.options.length);
+  assert.ok(result.options.every(dish => dish.id !== paneer && !dish.allergens.includes('milk') &&
+    dish.price + 25 < 150));
+  assert.equal((await a.call('view_cart')).total, 0);
 });
 
 test('cart edits invalidate existing confirmation, and competing placements create one order', async t => {
