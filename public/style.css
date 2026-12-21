@@ -104,9 +104,12 @@ footer { display:flex; justify-content:space-between; color:#77675d; font-size:1
 .trace-badge { display:inline-flex; align-items:center; border:1px solid var(--line); border-radius:7px; padding:2px 6px; background:#fffcf6; }
 .trace-badge.failed { color:#9e2d20; }
 .options { display:grid; width:min(100%, 515px); gap:6px; }
-.option { width:100%; display:flex; justify-content:space-between; align-items:center; text-align:left; border-radius:10px; gap:12px; padding:9px 11px; color:var(--ink); }
+.option { width:100%; display:flex; justify-content:space-between; align-items:flex-start; text-align:left; border-radius:10px; gap:10px; padding:11px 12px; color:var(--ink); }
 .option small,.cart-line small,.order-box small { display:block; color:var(--muted); margin-top:3px; }
-.option-price { white-space:nowrap; color:var(--orange); }
+.option-info { min-width:0; overflow-wrap:anywhere; }
+.option small.option-allergens { color:#853326; }
+.option-price { flex:none; text-align:right; color:var(--orange); }
+.option-price strong { font-size:16px; }
 .approval { display:flex; gap:8px; }
 .primary { background:var(--coral); color:white; border:0; min-height:42px; padding:9px 13px; font-weight:700; border-radius:9px; font-size:13px; }
 .primary:hover,.input-shell button:hover { background:#89291e; }

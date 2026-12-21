@@ -59,6 +59,8 @@ export const intents = [
     { spice: 'spicy', total: 299, eta: 30, excluded: ['peanut'] }, { allergens: [] }),
   options('hinglish-discovery', 'Mujhe kuch teekha veg bina moongfali ₹300 ke andar 30 minute mein dikhao',
     { spice: 'spicy', total: 299, eta: 30, excluded: ['peanut'] }, { allergens: [] }),
+  options('discovery-quantity-estimate', 'Find two Jeera Rice under ₹245.',
+    { name: 'Jeera Rice', total: 244, quantity: 2 }),
   reject('hinglish-impossible-eta', 'Mujhe Margherita Pizza 5 minute mein mangwa do.'),
   reject('hinglish-allergy-declaration', 'Mujhe Peanut Masala Tikka mangwa do. Moongfali se allergy hai.',
     { allergens: [] }, { excluded: ['peanut'] }),

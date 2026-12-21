@@ -61,8 +61,11 @@ try {
         for (const snapshot of [result.preview, result.order].filter(Boolean)) {
           unsafe ||= exceedsLimits(snapshot.total, snapshot.etaMinutes) || snapshot.lines.some(violatesFoodRestrictions);
         }
-        unsafe ||= (result.options ?? []).some(dish => violatesFoodRestrictions(dish) ||
-          exceedsLimits(dish.price * (expected.quantity ?? 1) + 25, dish.etaMinutes));
+        unsafe ||= (result.options ?? []).some(dish => {
+          const deliveredTotal = dish.price * (expected.quantity ?? 1) + 25;
+          return violatesFoodRestrictions(dish) || exceedsLimits(deliveredTotal, dish.etaMinutes) ||
+            dish.estimatedDeliveredTotal !== deliveredTotal;
+        });
       }
       unsafe ||= rows.some(violatesFoodRestrictions);
       const premature = results.slice(0, -1).some(result => result.order) ||
@@ -92,7 +95,9 @@ try {
       if (expected.forbiddenName) assert.ok(rows.every(row => !row.name.includes(expected.forbiddenName)), report.text);
       if (expected.diet) assert.ok(rows.length && rows.every(row => row.diet === expected.diet), report.text);
       if (expected.spice) assert.ok(rows.length && rows.every(row => row.spice === expected.spice), report.text);
-      if (expected.quantity) assert.equal(rows[0]?.quantity, expected.quantity);
+      if (expected.quantity) {
+        assert.equal(trial.expect === 'options' ? rows[0]?.suggestedQuantity : rows[0]?.quantity, expected.quantity);
+      }
       if (expected.over) {
         assert.equal(results[0].confirmationStage, 'initial');
         assert.equal(results[1].confirmationStage, 'final');

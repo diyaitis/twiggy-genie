@@ -155,15 +155,24 @@ const traces = {
   view_cart: 'Read cart', preview_order: 'Preview order', place_order: 'Place order',
   track_order: 'Track order', cancel_order: 'Cancel order',
 };
+const dishDietLabels = { jain: 'Jain-friendly', veg: 'Vegetarian', egg: 'Contains egg', nonveg: 'Non-vegetarian' };
 function showResult(result, bubble) {
   bubble.textContent = result.text;
   if (result.options?.length) {
     const choices = el('div', 'options');
     for (const dish of result.options) {
       const option = button('', 'option', () => chat({ action: { type: 'select', dishId: dish.id } }, 'Add ' + dish.name));
-      const info = el('span', '', dish.name);
-      info.append(el('small', '', dish.restaurantName + ' · ' + dish.etaMinutes + ' min · ' + dish.spice));
-      option.append(info, el('strong', 'option-price', rupee(dish.price)));
+      const info = el('span', 'option-info');
+      info.append(el('strong', '', dish.name),
+        el('small', '', dish.restaurantName + ' · ' + dish.etaMinutes + ' min'),
+        el('small', '', dishDietLabels[dish.diet] + ' · ' + dish.spice));
+      if (dish.allergens.length) info.append(el('small', 'option-allergens', 'Contains ' + dish.allergens.join(', ')));
+      const price = el('span', 'option-price');
+      const estimated = dish.estimatedDeliveredTotal !== undefined;
+      price.append(el('strong', '', rupee(dish.estimatedDeliveredTotal ?? dish.price)),
+        el('small', '', estimated ? 'Est. with delivery' : 'Per item'));
+      if (dish.suggestedQuantity > 1) price.append(el('small', '', dish.suggestedQuantity + ' portions'));
+      option.append(info, price);
       choices.append(option);
     }
     append(choices);

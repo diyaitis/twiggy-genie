@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { allergen, cuisines, dishes, normalize, restaurants } from './catalogue.js';
+import { allergen, cuisines, deliveryFee, dishes, normalize, restaurants } from './catalogue.js';
 import { connectGenie } from './mcp.js';
 import { DomainError } from './store.js';
 
@@ -78,7 +78,7 @@ export function parseRequest(message) {
     (namedRequest?.replace(genericWords, '').trim() ? namedRequest : undefined);
   const spice = /\b(less spicy|not spicy|mild|no spice)\b/.test(text) ? 'mild' :
     /\b(medium spice|medium spicy)\b/.test(text) ? 'medium' : /\bspicy\b/.test(text) ? 'spicy' : undefined;
-  const count = text.match(new RegExp('^(?:please )?(?:(?:order|add|get me|buy|i want)\\s+)?' +
+  const count = text.match(new RegExp('^(?:please )?(?:(?:order|add|get me|buy|i want|find|show me)\\s+)?' +
     quantityPattern + '\\s+(?:portions? of |servings? of |x )?(?=[a-z])', 'i'));
   const minRating = text.match(/\b([1-5](?:\.\d)?)\s*(?:\+?\s*stars?|\+)/)?.[1];
   return {
@@ -211,6 +211,12 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     emit('result', { text, ...extra });
     return { text, ...extra };
   };
+  const suggest = async (text, options, plan, hinglish) => {
+    await save({ options, plan, hinglish });
+    const suggestedQuantity = plan.quantity ?? 1;
+    return answer(text, { options: options.map(dish => ({ ...dish, suggestedQuantity,
+      estimatedDeliveredTotal: dish.price * suggestedQuantity + deliveryFee })) });
+  };
   const preview = async (id, hinglish) => {
     const data = await call('preview_order', id ? { previousConfirmationId: id } : {});
     await save({ pending: { id: data.confirmationId, second: data.requiresSecondConfirmation }, hinglish });
@@ -260,8 +266,8 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       }
       const items = await pastDishChoices(previous, profile, plan, /\bmy usual\b/.test(text), call);
       if (items.length) {
-        await save({ options: items, plan, hinglish });
-        return answer('These dishes from your past orders fit your current preferences. Choose one to add it again.', { options: items });
+        return await suggest('These dishes from your past orders fit your current preferences. Choose one to add it again.',
+          items, plan, hinglish);
       }
       const found = await call('search_restaurants', {
         ...editLimits(plan), spice: plan.spice, q: plan.restaurantName,
@@ -270,8 +276,7 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       if (!alternatives.length) {
         return answer('Your past dishes don’t match what’s available under your current preferences. What would you like to try?');
       }
-      await save({ options: alternatives, plan, hinglish });
-      return answer('Your past dishes don’t fit your current preferences. These alternatives do.', { options: alternatives });
+      return await suggest('Your past dishes don’t fit your current preferences. These alternatives do.', alternatives, plan, hinglish);
     }
 
     await save(null);
@@ -365,9 +370,8 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       return await preview(undefined, hinglish);
     }
     const options = [...new Map(choices.map(dish => [dish.name.split(' · ')[0], dish])).values()].slice(0, 3);
-    await save({ options, plan, hinglish });
-    return answer('I found ' + (options.length === 1 ? 'one option' : options.length + ' options') +
-      ' in ' + profile.city + '. Choose one to add it to your cart.', { options });
+    return await suggest('I found ' + (options.length === 1 ? 'one option' : options.length + ' options') +
+      ' in ' + profile.city + '. Choose one to add it to your cart.', options, plan, hinglish);
   } catch (error) {
     if (!(error instanceof DomainError)) throw error;
     return answer(error.message, { code: error.code });

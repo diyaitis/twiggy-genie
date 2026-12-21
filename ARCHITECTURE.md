@@ -37,7 +37,7 @@ A named dish, cuisine, timing, spice preference, or budget gives Genie enough in
 ## Trade-offs
 
 - **Persistence** · A per-user aggregate keeps cart, confirmation, and order changes atomic across replicas. For high order volumes, separate order rows would allow cheaper history pagination and cleanup. Rate limits are per process.
-- **ETA and availability** · The simulator projects status from order creation time, so restarts preserve progress without worker queues. Normal delivery quotes use Haversine distance from the profile coordinates. Those quotes use seeded restaurant availability and no traffic or address geocoding.
+- **ETA and availability** · The simulator projects status from order creation time, so restarts preserve progress without worker queues. A menu or search computes the delivery distance and travel time once per restaurant and adds each dish’s prep time. Quotes use seeded restaurant availability and neighbourhood coordinates.
 - **Allergen scope** · The app enforces the synthetic catalogue’s declared allergens and known synonyms. A production catalogue would require verified ingredient and cross-contact data.
 - **MCP transport** · The external endpoint is stateless Streamable HTTP. Genie connects to the same MCP server registration through the SDK in-memory transport after cookie authentication, avoiding a self-request on serverless hosts. Status SSE is a separate, scoped HTTP endpoint.
 - **Preference memory** · “My usual” ranks dishes from the recent order history by frequency, with recency breaking ties. Cancelled orders are skipped. Genie checks current menus before showing past dishes or offering alternatives. Checkout still requires a preview and approval.

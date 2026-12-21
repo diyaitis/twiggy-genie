@@ -55,7 +55,8 @@ export function distanceKm(profile, restaurant) {
   return 12742 * Math.asin(Math.sqrt(Math.min(1, a)));
 }
 
-export const eta = (profile, restaurant, dish) => dish.prepMinutes + 7 + Math.ceil(distanceKm(profile, restaurant) * 3);
+const travelMinutes = distance => 7 + Math.ceil(distance * 3);
+export const eta = (profile, restaurant, dish) => dish.prepMinutes + travelMinutes(distanceKm(profile, restaurant));
 
 const permitted = {
   jain: ['jain'], veg: ['jain', 'veg'], eggetarian: ['jain', 'veg', 'egg'], nonveg: ['jain', 'veg', 'egg', 'nonveg'],
@@ -70,20 +71,20 @@ export function constraintIssue(dish, profile, filters = {}) {
   return null;
 }
 
-export function viewDish(dish, restaurant, profile) {
+export function viewDish(dish, restaurant, profile, etaMinutes = eta(profile, restaurant, dish)) {
   return {
     id: dish.id, restaurantId: restaurant.id, name: dish.name, diet: dish.diet,
     vegetarian: ['jain', 'veg'].includes(dish.diet), jainFriendly: dish.diet === 'jain',
     allergens: dish.allergens, spice: spices[dish.spice], price: dish.price, prepMinutes: dish.prepMinutes,
-    rating: dish.rating, etaMinutes: eta(profile, restaurant, dish),
+    rating: dish.rating, etaMinutes,
   };
 }
 
-export function viewRestaurant(restaurant, profile) {
+export function viewRestaurant(restaurant, profile, distance = distanceKm(profile, restaurant)) {
   return {
     id: restaurant.id, name: restaurant.name, cuisine: restaurant.cuisine, city: restaurant.city,
     area: restaurant.area, rating: restaurant.rating, isOpen: restaurant.isOpen,
-    distanceKm: Number(distanceKm(profile, restaurant).toFixed(2)),
+    distanceKm: Number(distance.toFixed(2)),
   };
 }
 
@@ -95,19 +96,23 @@ export function findRestaurant(profile, id) {
   return restaurant;
 }
 
-export function filteredMenu(restaurant, profile, filters) {
+export function filteredMenu(restaurant, profile, filters, distance = distanceKm(profile, restaurant)) {
   const { q, maxPrice, budget, maxEtaMinutes, spice, quantity = 1 } = filters;
   const cap = Math.min(profile.budget, budget ?? Infinity);
   const terms = normalize(q ?? '').split(/\s+/).filter(Boolean);
+  const travel = travelMinutes(distance);
   return (menus.get(restaurant.id) ?? [])
-    .filter(dish => !constraintIssue(dish, profile, filters))
-    .map(dish => viewDish(dish, restaurant, profile))
-    .filter(dish =>
-      (maxPrice === undefined || dish.price <= maxPrice) &&
-      dish.price * quantity + deliveryFee <= cap &&
-      (maxEtaMinutes === undefined || dish.etaMinutes <= maxEtaMinutes) &&
-      (!spice || dish.spice === spice) &&
-      terms.every(term => normalize(dish.name + ' ' + restaurant.name + ' ' + restaurant.cuisine).includes(term)))
+    .filter(dish => {
+      if ((maxPrice !== undefined && dish.price > maxPrice) ||
+          dish.price * quantity + deliveryFee > cap ||
+          (maxEtaMinutes !== undefined && dish.prepMinutes + travel > maxEtaMinutes) ||
+          (spice && spices[dish.spice] !== spice) ||
+          constraintIssue(dish, profile, filters)) return false;
+      if (!terms.length) return true;
+      const searchable = normalize(dish.name + ' ' + restaurant.name + ' ' + restaurant.cuisine);
+      return terms.every(term => searchable.includes(term));
+    })
+    .map(dish => viewDish(dish, restaurant, profile, dish.prepMinutes + travel))
     .sort((a, b) => {
       if (filters.sort === 'price') return a.price - b.price || b.rating - a.rating;
       if (filters.sort === 'eta') return a.etaMinutes - b.etaMinutes || b.rating - a.rating;
@@ -123,10 +128,11 @@ export function search(profile, filters) {
       (!filters.cuisine || normalize(row.cuisine) === normalize(filters.cuisine)) &&
       row.rating >= (filters.minRating ?? 0))
     .flatMap(row => {
-      const matchingDishes = filteredMenu(row, profile, filters);
+      const distance = distanceKm(profile, row);
+      const matchingDishes = filteredMenu(row, profile, filters, distance);
       if (!matchingDishes.length) return [];
       return [{
-        ...viewRestaurant(row, profile), matchingCount: matchingDishes.length,
+        ...viewRestaurant(row, profile, distance), matchingCount: matchingDishes.length,
         minimumEtaMinutes: Math.min(...matchingDishes.map(dish => dish.etaMinutes)),
         matchingDishes: matchingDishes.slice(0, 6),
       }];

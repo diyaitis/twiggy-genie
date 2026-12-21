@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  allergensSchema, constraintIssue, deliveryFee, dietSchema, dishes, eta, filteredMenu,
+  allergensSchema, constraintIssue, deliveryFee, dietSchema, dishes, distanceKm, eta, filteredMenu,
   findRestaurant, profileSchema, restaurants, search, spiceSchema, viewDish, viewRestaurant,
 } from './catalogue.js';
 import { DomainError } from './store.js';
@@ -198,7 +198,9 @@ export function createCommerce(store, { clock = Date.now, simulatorScale = 1 } =
     get_menu: async (id, input) => {
       const profile = orderingProfile(await store.read(id));
       const restaurant = findRestaurant(profile, input.restaurantId);
-      return { restaurant: viewRestaurant(restaurant, profile), dishes: filteredMenu(restaurant, profile, scopeFilters(input)) };
+      const distance = distanceKm(profile, restaurant);
+      return { restaurant: viewRestaurant(restaurant, profile, distance),
+        dishes: filteredMenu(restaurant, profile, scopeFilters(input), distance) };
     },
     add_to_cart: (id, input) => store.mutate(id, state => editCart(state, input)),
     view_cart: async id => readCart(await store.read(id)),
