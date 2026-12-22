@@ -39,6 +39,7 @@ const rupees = value => '₹' + money.format(value);
 const simplify = value => value.toLowerCase().replace(/[’‘]/g, "'").trim();
 const quantityValue = value => /^\d+$/.test(value) ? Number(value) : numberWords.indexOf(value);
 const quantityPattern = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)';
+const bareReorderQuantity = new RegExp('^(?:please )?reorder\\s+' + quantityPattern + '[.!? ]*$');
 const numericReplies = {
   budget: /^(?:(?:₹|rs\.?|inr)\s*)?(\d[\d,]*)(?:\s*(?:rupees?|rupay[ae]))?$/i,
   quantity: new RegExp('^' + quantityPattern + '(?:\\s+(?:portions?|servings?))?$', 'i'),
@@ -129,8 +130,8 @@ export function parseRequest(message) {
     (namedRequest?.replace(genericWords, '').trim() ? namedRequest : undefined);
   const spice = /\b(less spicy|not spicy|mild|no spice)\b/.test(text) ? 'mild' :
     /\b(medium spice|medium spicy)\b/.test(text) ? 'medium' : /\bspicy\b/.test(text) ? 'spicy' : undefined;
-  const count = text.match(new RegExp('^(?:please )?(?:(?:order|add|get me|buy|i want|find|show me)\\s+)?' +
-    quantityPattern + '\\s+(?:portions? of |servings? of |x )?(?=[a-z])', 'i'));
+  const count = text.match(new RegExp('^(?:please )?(?:(?:order|reorder|add|get me|buy|i want|find|show me)\\s+)?' +
+    quantityPattern + '\\s+(?:portions? of |servings? of |x )?(?=[a-z])', 'i')) ?? text.match(bareReorderQuantity);
   const minRating = text.match(/\b([1-5](?:\.\d)?)\s*(?:\+?\s*stars?|\+)/)?.[1];
   return {
     q: requestedDish ?? place, restaurantName: place, cuisine, spice, diet,
@@ -216,16 +217,24 @@ async function pastDishChoices(orders, profile, plan, usual, call) {
 
   const entries = [...ranked.values()];
   if (usual) entries.sort((a, b) => b.count - a.count);
+  const budget = Math.min(profile.budget, plan.budget ?? Infinity);
   const kitchenIds = [...new Set(entries.map(({ line }) => line.restaurantId))].slice(0, 5);
   const available = new Map();
   for (const restaurantId of kitchenIds) {
     const { restaurant, dishes: menu } = await call('get_menu', {
-      restaurantId, ...editLimits(plan), spice: plan.spice,
+      restaurantId, ...editLimits(plan), spice: plan.spice, quantity: plan.quantity,
     });
     if (!restaurant.isOpen) continue;
     for (const dish of menu) available.set(dish.id, { ...dish, restaurantName: restaurant.name });
   }
-  return orderSuggestions(entries.map(({ line }) => available.get(line.id)).filter(Boolean));
+  return orderSuggestions(entries.flatMap(({ line }) => {
+    const dish = available.get(line.id);
+    if (!dish) return [];
+    const affordable = Math.floor((budget - deliveryFee) / dish.price);
+    const suggestedQuantity = plan.quantity ?? Math.min(line.quantity, affordable);
+    if (suggestedQuantity < 1 || suggestedQuantity > affordable) return [];
+    return [{ ...dish, suggestedQuantity, previousQuantity: line.quantity }];
+  }));
 }
 function quote(preview, hinglish) {
   const { cart } = preview;
@@ -264,9 +273,10 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
   };
   const suggest = async (text, options, plan, hinglish) => {
     await save({ options, plan, hinglish });
-    const suggestedQuantity = plan.quantity ?? 1;
-    return answer(text, { options: options.map(dish => ({ ...dish, suggestedQuantity,
-      estimatedDeliveredTotal: dish.price * suggestedQuantity + deliveryFee })) });
+    return answer(text, { options: options.map(dish => {
+      const suggestedQuantity = dish.suggestedQuantity ?? plan.quantity ?? 1;
+      return { ...dish, suggestedQuantity, estimatedDeliveredTotal: dish.price * suggestedQuantity + deliveryFee };
+    }) });
   };
   const preview = async (id, hinglish) => {
     const data = await call('preview_order', id ? { previousConfirmationId: id } : {});
@@ -316,24 +326,33 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       const order = await call('cancel_order', { orderId: cancel[1] });
       return answer('Your order was cancelled.', { order });
     }
-    if (!action && /\b(?:my usual|reorder|last meal)\b/.test(text)) {
+    const waitingFor = chat?.clarifying?.numericField;
+    const corrected = numericReply(normalizedRequest, waitingFor);
+    const reorder = text.match(/\b(my usual|reorder|last meal)\b/)?.[1];
+    const resumeReorder = corrected !== undefined && chat?.clarifying?.reorder;
+    if (!action && (reorder || resumeReorder)) {
       await save(null);
       const previous = (await commerce.listOrders(userId)).filter(order => order.status !== 'CANCELLED');
       if (!previous.length) return answer('There’s no past order to reorder. What would you like this time?');
       const current = await call('view_cart');
       if (current.lines.length) return answer('Your cart already has items. Would you like to review it before reordering?');
-      const request = continuePlan(chat?.clarifying?.plan ?? chat?.plan, parseRequest(text), true);
-      const plan = { ...editLimits(request), spice: request.spice, restaurantName: request.restaurantName };
-      if (plan.budget !== undefined && (plan.budget < 26 || plan.budget > 50000)) {
-        return answer('What budget should I use, including the ₹25 delivery fee?');
+      const request = resumeReorder ? { ...chat.clarifying.plan, [waitingFor]: corrected } :
+        continuePlan(chat?.clarifying?.plan ?? chat?.plan, parseRequest(text), true);
+      const plan = { ...editLimits(request), spice: request.spice, restaurantName: request.restaurantName,
+        quantity: request.quantity };
+      for (const [field, [min, max, question]] of Object.entries(numericQuestions)) {
+        if (plan[field] !== undefined && (plan[field] < min || plan[field] > max)) {
+          await save({ clarifying: { plan, numericField: field, reorder: reorder ?? resumeReorder }, hinglish });
+          return answer(question);
+        }
       }
-      const items = await pastDishChoices(previous, profile, plan, /\bmy usual\b/.test(text), call);
+      const items = await pastDishChoices(previous, profile, plan, (reorder ?? resumeReorder) === 'my usual', call);
       if (items.length) {
         return await suggest('These dishes from your past orders fit your current preferences. Choose one to add it again.',
           items, plan, hinglish);
       }
       const found = await call('search_restaurants', {
-        ...editLimits(plan), spice: plan.spice, q: plan.restaurantName,
+        ...editLimits(plan), spice: plan.spice, q: plan.restaurantName, quantity: plan.quantity,
       });
       const alternatives = orderSuggestions(searchChoices(found, plan.restaurantName));
       if (!alternatives.length) {
@@ -351,13 +370,13 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       const index = { first: 0, second: 1, third: 2 }[pick?.[1]] ?? Number(pick?.[1]) - 1;
       const option = action ? chat?.options?.find(candidate => candidate.id === action.dishId) : chat.options[index];
       if (!option) return answer('Those options have expired. What would you like to look for?');
-      await call('add_to_cart', { dishId: option.id, quantity: chat.plan.quantity, ...editLimits(chat.plan) });
+      await call('add_to_cart', {
+        dishId: option.id, quantity: option.suggestedQuantity ?? chat.plan.quantity, ...editLimits(chat.plan),
+      });
       return await preview(undefined, hinglish);
     }
 
     const current = parseRequest(text);
-    const waitingFor = chat?.clarifying?.numericField;
-    const corrected = numericReply(normalizedRequest, waitingFor);
     if (corrected !== undefined) current[waitingFor] = corrected;
     const set = text.match(new RegExp('(?:make (?:it|that)|change (?:it|that) to|set (?:it|quantity) to)\\s+' + quantityPattern + '\\b'));
     const swap = text.match(/\b(?:swap|replace|change)\s+(?:the\s+)?(.*?)\s+(?:for|with|to)\s+(.+)/i);

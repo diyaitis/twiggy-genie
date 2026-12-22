@@ -31,8 +31,8 @@ async function chat(a, message) {
   assert.ok(frame);
   return JSON.parse(frame.split('\ndata: ')[1]);
 }
-async function order(a, dishId) {
-  await a.call('add_to_cart', { dishId });
+async function order(a, dishId, quantity = 1) {
+  await a.call('add_to_cart', { dishId, quantity });
   const preview = await a.call('preview_order');
   return a.call('place_order', { confirmationId: preview.confirmationId });
 }
@@ -147,14 +147,15 @@ test('an unclear allergy revokes checkout across chat and MCP until explicitly c
 test('my usual ranks repeat dishes, skips cancelled orders, and rechecks current allergies', async t => {
   const a = await account({ allergens: [] });
   t.after(a.close);
-  await order(a, rice);
-  await order(a, rice);
+  await order(a, rice, 3);
+  await order(a, rice, 2);
   await order(a, paneer);
   const cancelled = await order(a, 'r-1-1-d6-1');
   await a.call('cancel_order', { orderId: cancelled.orderId });
 
   const favourites = await chat(a, 'Show my usual.');
   assert.deepEqual(favourites.options.map(dish => dish.id), [rice, paneer]);
+  assert.equal(favourites.options[0].suggestedQuantity, 2);
 
   const updated = await chat(a, 'I have a milk allergy. Show my usual.');
   assert.deepEqual(updated.options.map(dish => dish.id), [rice]);
@@ -162,8 +163,59 @@ test('my usual ranks repeat dishes, skips cancelled orders, and rechecks current
 
   const reordered = await chat(a, 'choose first');
   assert.equal(reordered.preview.lines[0].id, rice);
+  assert.equal(reordered.preview.lines[0].quantity, 2);
   assert.equal(reordered.awaitingConfirmation, true);
   assert.equal(reordered.order, undefined);
+});
+
+test('reorder quotes the current price and carries the affordable quantity into the preview', async t => {
+  const a = await account();
+  t.after(a.close);
+  const original = await order(a, rice, 3);
+  const userId = await app.store.authenticate(a.token);
+  await app.store.mutate(userId, state => {
+    const stored = state.orders.find(entry => entry.orderId === original.orderId);
+    // Simulate an order snapshot from before a price change without altering the current menu.
+    const oldSubtotal = 60 * stored.lines[0].quantity;
+    Object.assign(stored.lines[0], { price: 60, lineTotal: oldSubtotal });
+    Object.assign(stored, { subtotal: oldSubtotal, total: oldSubtotal + stored.deliveryFee });
+  });
+
+  const result = await chat(a, 'Reorder under ₹260 in 30 minutes.');
+  const choice = result.options[0];
+  assert.equal(choice.id, rice);
+  assert.equal(choice.price, original.lines[0].price);
+  assert.equal(choice.previousQuantity, 3);
+  assert.equal(choice.suggestedQuantity, 2);
+  assert.equal(choice.estimatedDeliveredTotal, original.lines[0].price * 2 + original.deliveryFee);
+  assert.ok(choice.estimatedDeliveredTotal < 260 && choice.etaMinutes <= 30);
+  assert.equal((await a.call('view_cart')).lines.length, 0);
+
+  const selected = await chat(a, 'choose first');
+  assert.equal(selected.preview.lines[0].quantity, 2);
+  assert.equal(selected.preview.total, choice.estimatedDeliveredTotal);
+  assert.equal(selected.awaitingConfirmation, true);
+  assert.equal(selected.order, undefined);
+});
+
+test('reorder alternatives keep an explicitly requested quantity', async t => {
+  const a = await account();
+  t.after(a.close);
+  await order(a, rice, 3);
+  const result = await chat(a, 'Reorder 3 under ₹260 in 30 minutes.');
+  assert.match(result.text, /alternatives/);
+  assert.ok(result.options.length);
+  assert.ok(result.options.every(dish => dish.id !== rice && dish.suggestedQuantity === 3 &&
+    dish.estimatedDeliveredTotal < 260 && dish.etaMinutes <= 30));
+  assert.equal((await a.call('view_cart')).lines.length, 0);
+  const invalid = await chat(a, 'Reorder 31.');
+  assert.match(invalid.text, /1 to 30/);
+  const corrected = await chat(a, '3');
+  assert.deepEqual(corrected.options, result.options);
+  const selected = await chat(a, 'choose first');
+  assert.equal(selected.preview.lines[0].quantity, 3);
+  assert.equal(selected.preview.total, corrected.options[0].estimatedDeliveredTotal);
+  assert.equal(selected.awaitingConfirmation, true);
 });
 
 test('reorder offers alternate dishes when the previous dish cannot meet current constraints', async t => {

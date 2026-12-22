@@ -171,7 +171,12 @@ function showResult(result, bubble) {
       const estimated = dish.estimatedDeliveredTotal !== undefined;
       price.append(el('strong', '', rupee(dish.estimatedDeliveredTotal ?? dish.price)),
         el('small', '', estimated ? 'Est. with delivery' : 'Per item'));
-      if (dish.suggestedQuantity > 1) price.append(el('small', '', dish.suggestedQuantity + ' portions'));
+      if (dish.suggestedQuantity > 1 || dish.previousQuantity !== undefined) {
+        price.append(el('small', '', dish.suggestedQuantity + (dish.suggestedQuantity === 1 ? ' portion' : ' portions')));
+      }
+      if (dish.previousQuantity !== undefined && dish.previousQuantity !== dish.suggestedQuantity) {
+        price.append(el('small', '', 'Previously ' + dish.previousQuantity));
+      }
       option.append(info, price);
       choices.append(option);
     }
