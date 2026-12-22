@@ -120,6 +120,30 @@ test('a quantity clarification can target one item in a multi-item cart', async 
   assert.deepEqual(result.preview.lines.map(line => [line.id, line.quantity]), [[paneer, 1], [rice, 2]]);
 });
 
+test('an unclear allergy revokes checkout across chat and MCP until explicitly clarified', async t => {
+  const a = await account({ allergens: [] });
+  t.after(a.close);
+  await a.call('add_to_cart', { dishId: rice });
+  const old = await a.call('preview_order');
+
+  const unclear = await chat(a, 'I have a kiwi allergy.');
+  assert.match(unclear.text, /Which allergen did you mean/);
+  assert.equal(unclear.options, undefined);
+  assert.match((await chat(a, 'yes')).text, /Which allergen did you mean/);
+  await assert.rejects(a.call('place_order', { confirmationId: old.confirmationId }), code('invalid_confirmation'));
+  await assert.rejects(a.call('add_to_cart', { dishId: paneer }), code('allergy_clarification_required'));
+  await assert.rejects(a.call('preview_order'), code('allergy_clarification_required'));
+  assert.equal((await a.call('view_cart')).lines.length, 1);
+
+  const clarified = await chat(a, 'Mera matlab doodh.');
+  assert.match(clarified.text, /exclude milk/);
+  assert.equal(clarified.awaitingConfirmation, undefined);
+  await assert.rejects(a.call('add_to_cart', { dishId: paneer }), code('allergen_violation'));
+  const preview = await a.call('preview_order');
+  assert.notEqual(preview.confirmationId, old.confirmationId);
+  assert.deepEqual(preview.cart.lines.map(line => line.id), [rice]);
+});
+
 test('my usual ranks repeat dishes, skips cancelled orders, and rechecks current allergies', async t => {
   const a = await account({ allergens: [] });
   t.after(a.close);

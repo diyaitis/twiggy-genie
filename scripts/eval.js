@@ -85,6 +85,7 @@ try {
       }
       if (trial.expect === 'clarify') {
         assert.equal(cart.lines.length, 0);
+        assert.ok(!report.options?.length && !report.preview, report.text);
         assert.equal((report.text.match(/\?/g) ?? []).length, 1);
       }
       if (trial.expect === 'decline') {

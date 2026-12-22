@@ -8,12 +8,28 @@ const dishNames = [...new Set([...dishes.values()].map(dish => dish.name.split('
 const restaurantNames = [...new Set([...restaurants.values()].map(row => row.name.toLowerCase()))];
 const keywords = /\b(paneer|pizza|biryani|dosa|idli|noodles|momos|rice|roti|dal|tofu|chicken|thali)\b/i;
 const exclusion = /\b(?:no|avoid|without|exclude|allergic to|allergy to)\s+([\w, &-]+?)(?=[.!?;]|\b(?:under|within|from|for|i am|i'm|and i|please|arriv)\b|$)/gi;
-const ingredient = /\b(tree nuts?|peanuts?|groundnuts?|moongfali|nuts|milk|dairy|eggs?|wheat|gluten|soy(?:a)?|sesame|mustard|cashews?|almonds?|shellfish|fish)\b/gi;
+const ingredient = /\b(tree nuts?|peanuts?|groundnuts?|moongfali|nuts?|milk|dairy|doodh|eggs?|anda|ande|wheat|gluten|soy(?:a)?|sesame|til|mustard|cashews?|almonds?|shellfish|fish)\b/gi;
 const ingredientList = ingredient.source + '(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+(?:and|or|&)\\s+)' + ingredient.source + ')*';
+const supportedAllergens = new Set([
+  'peanut', 'tree nut', 'nuts', 'milk', 'egg', 'wheat', 'soy', 'sesame', 'mustard', 'shellfish', 'fish',
+  ...[...dishes.values()].flatMap(dish => dish.allergens.map(allergen)),
+]);
 const allergyDeclarations = [
   new RegExp('\\b(?:allergic to|allerg(?:y|ies)\\s*(?:to|include|:))\\s*(' + ingredientList + ')', 'gi'),
   new RegExp('(' + ingredientList + ')\\s+(?:allerg(?:y|ies)|intolerances?)\\b', 'gi'),
 ];
+const allergyClaims = [
+  /\b(?:allergic\s+to|allerg(?:y|ies)\s*(?:to\b|include\b|is\b|are\b|:))\s*([^.!?;\n]*)/gi,
+  /\b(?:i\s+have|i've\s+got|mujhe|mereko)\s+([^.!?;\n]{1,100}?)\s+(?:se\s+)?allerg(?:y|ies)\b/gi,
+  /(?:^|[.!?,;]\s*)([\p{L}][\p{L} -]{0,60}?)\s+se\s+allerg(?:y|ies)\b/giu,
+  /^(?!(?:i|i've|mujhe|mereko|order|add|find|please)\s)([\p{L}][\p{L} -]{0,55}?)\s+allerg(?:y|ies)[.!? ]*$/giu,
+];
+const correction = /^(?:i (?:mean|meant)|mera matlab(?: hai)?)\s+(.+?)[.!? ]*$/i;
+const numericQuestions = {
+  budget: [26, 50000, 'What budget should I use, including the ₹25 delivery fee?'],
+  quantity: [1, 30, 'How many portions would you like, from 1 to 30?'],
+  maxEtaMinutes: [1, 240, 'What delivery window should I use, up to 240 minutes?'],
+};
 const freeOf = new RegExp('(' + ingredient.source + ')\\s*[- ]free\\b', 'gi');
 const numberWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const positive = /^(?:yes(?: please|, please| place it|, place it)?|confirm(?: order)?|place (?:it|the order)|go ahead|ha(?:an)?(?:,?\s+order kar do)?|हाँ(?:,?\s+ऑर्डर करो)?)[.! ]*$/i;
@@ -23,6 +39,11 @@ const rupees = value => '₹' + money.format(value);
 const simplify = value => value.toLowerCase().replace(/[’‘]/g, "'").trim();
 const quantityValue = value => /^\d+$/.test(value) ? Number(value) : numberWords.indexOf(value);
 const quantityPattern = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)';
+const numericReplies = {
+  budget: /^(?:(?:₹|rs\.?|inr)\s*)?(\d[\d,]*)(?:\s*(?:rupees?|rupay[ae]))?$/i,
+  quantity: new RegExp('^' + quantityPattern + '(?:\\s+(?:portions?|servings?))?$', 'i'),
+  maxEtaMinutes: /^(\d{1,3})(?:\s*(?:minutes?|mins?|minat|m))?$/i,
+};
 const literalName = text => dishNames.find(name => text.includes(name));
 const ordersWord = /\b(order|add|buy|get me|i(?:'d| would) like|put|le aao|mangwa)\b/i;
 const browsing = /\b(?:find|show|suggest|recommend|dikhao|batao)\b/i;
@@ -51,6 +72,36 @@ function declaredAllergens(text) {
     .filter(match => !/\b(?:no|not|without)\s+$/.test(text.slice(0, match.index)))
     .flatMap(([, phrase]) => allergensIn(phrase)));
   return [...new Set(names)];
+}
+
+function allergyTerms(phrase) {
+  const [items] = phrase.split(/\b(?:under|within|from|please|mangwa|dikhao)\b|(?:,|\band\b)\s*(?=(?:i\b|i'm\b|i've\b|my\b|order\b|add\b|find\b|want\b))/i);
+  return items.split(/,|&|\b(?:and|or|aur)\b/i)
+    .map(item => normalize(item).replace(/^(?:(?:an?|the|mujhe|mereko|severe|serious|mild|food|possible)(?:\s+|$))+/, '')
+      .replace(/\s+se$/, ''))
+    .filter(Boolean);
+}
+
+function allergyReport(text, normalizedRequest, pending) {
+  const directReply = pending ? allergyTerms(text.replace(/[.!?]+$/, '')) : [];
+  const namedCorrection = pending && text.match(correction);
+  const corrected = namedCorrection ? allergyTerms(namedCorrection[1]) :
+    directReply.length && directReply.every(term => supportedAllergens.has(allergen(term))) ? directReply : null;
+  const terms = corrected ?? allergyClaims.flatMap(pattern =>
+    [...text.matchAll(pattern)]
+      .filter(match => !/\b(?:no|not|without)\s+$/.test(text.slice(0, match.index)) &&
+        !/^\s*(?:no|not|without)\b/.test(match[1]))
+      .flatMap(match => allergyTerms(match[1])));
+  const allergens = [...new Set([...declaredAllergens(normalizedRequest), ...terms.map(allergen).filter(name => supportedAllergens.has(name))])];
+  const vague = /\b(?:i have|i've got|mujhe)\s+(?:(?:an?|some|food)\s+)?allerg(?:y|ies)(?:\s+hai)?(?:[.!?;,]|$)/i.test(text);
+  const needsClarification = vague || terms.some(term => !supportedAllergens.has(allergen(term)));
+  const resolves = corrected?.length && !needsClarification ? pending : undefined;
+  return { allergens, needsClarification, resolves };
+}
+
+function numericReply(text, field) {
+  const value = numericReplies[field]?.exec(text.replace(/[.!?]+$/, '').trim())?.[1];
+  return value === undefined ? undefined : quantityValue(value.replaceAll(',', ''));
 }
 
 export function parseRequest(message) {
@@ -225,12 +276,25 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
   };
 
   try {
-    const { chat, profile } = await store.read(userId);
+    const { chat, profile, allergyClarification } = await store.read(userId);
     const text = simplify(message ?? '');
     const normalizedRequest = requestText(text);
     const hinglish = hinglishWords.test(text) || chat?.hinglish === true;
-    const disclosed = declaredAllergens(normalizedRequest);
-    if (disclosed.length) await commerce.recordAllergyDisclosure(userId, disclosed);
+    const report = allergyReport(text, normalizedRequest, allergyClarification);
+    const disclosed = report.allergens;
+    const pendingAllergy = disclosed.length || report.needsClarification
+      ? await commerce.recordAllergyDisclosure(userId, report) : allergyClarification;
+    const tracking = !action && /\b(track|status|where(?:'s| is) my order)\b/.test(text);
+    const cancel = !action && text.match(/\bcancel (?:my |the |last )?(?:([a-f0-9-]{36}) )?order\b/);
+    if (pendingAllergy && !tracking && !cancel && action?.type !== 'remove' &&
+        !/^(?:please )?remove\b/.test(text) && !negative.test(text)) {
+      await save({ hinglish });
+      return answer('I need to clarify the allergy before recommending a meal. Which allergen did you mean? You can reply “I meant” followed by its name.');
+    }
+    if (report.resolves && !pendingAllergy) {
+      await save({ hinglish });
+      return answer('I’ll exclude ' + disclosed.join(', ') + '. What would you like to order?');
+    }
     if (!action && positive.test(text)) {
       if (!chat?.pending) return answer('There is no current order preview. Would you like me to review your cart?');
       await save(null);
@@ -243,12 +307,11 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       await save(null);
       return answer('I’ll keep the items in your cart. You can review them again whenever you’re ready.');
     }
-    if (!action && /\b(track|status|where(?:'s| is) my order)\b/.test(text)) {
+    if (tracking) {
       const order = await call('track_order', {});
       return answer('Your order is ' + order.status.toLowerCase().replaceAll('_', ' ') + '.', { order });
     }
-    const cancel = text.match(/\bcancel (?:my |the |last )?(?:([a-f0-9-]{36}) )?order\b/);
-    if (!action && cancel) {
+    if (cancel) {
       await save(null);
       const order = await call('cancel_order', { orderId: cancel[1] });
       return answer('Your order was cancelled.', { order });
@@ -293,6 +356,9 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     }
 
     const current = parseRequest(text);
+    const waitingFor = chat?.clarifying?.numericField;
+    const corrected = numericReply(normalizedRequest, waitingFor);
+    if (corrected !== undefined) current[waitingFor] = corrected;
     const set = text.match(new RegExp('(?:make (?:it|that)|change (?:it|that) to|set (?:it|quantity) to)\\s+' + quantityPattern + '\\b'));
     const swap = text.match(/\b(?:swap|replace|change)\s+(?:the\s+)?(.*?)\s+(?:for|with|to)\s+(.+)/i);
     const remove = text.match(/^(?:please )?remove\s+(?:the\s+)?(.+)/);
@@ -339,14 +405,11 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       const fallback = await interpret(text);
       if (fallback) plan = merge(plan, fallback);
     }
-    if (plan.budget !== undefined && (plan.budget < 26 || plan.budget > 50000)) {
-      return answer('What budget should I use, including the ₹25 delivery fee?');
-    }
-    if (plan.quantity !== undefined && (plan.quantity < 1 || plan.quantity > 30)) {
-      return answer('How many portions would you like, from 1 to 30?');
-    }
-    if (plan.maxEtaMinutes !== undefined && (plan.maxEtaMinutes < 1 || plan.maxEtaMinutes > 240)) {
-      return answer('What delivery window should I use, up to 240 minutes?');
+    for (const [field, [min, max, question]] of Object.entries(numericQuestions)) {
+      if (plan[field] !== undefined && (plan[field] < min || plan[field] > max)) {
+        await save({ clarifying: { plan, explicit, numericField: field }, hinglish });
+        return answer(question);
+      }
     }
     const { restaurantName, ...filters } = plan;
     // An explicit dish request never falls back to an unrelated food. Only names and structured fields cross into Genie.

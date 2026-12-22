@@ -110,6 +110,9 @@ function readCart(state) {
 }
 
 function validateCart(state) {
+  if (state.allergyClarification) {
+    throw new DomainError('allergy_clarification_required', 'Clarify the allergy with Genie before adding items or checking out.', 409);
+  }
   const { cart } = state;
   const profile = orderingProfile(state);
   const limits = cart.limits ?? {};
@@ -257,14 +260,19 @@ export function createCommerce(store, { clock = Date.now, simulatorScale = 1 } =
       const now = clock();
       return orders.slice(-20).reverse().map(order => readOrder(order, now, simulatorScale));
     },
-    recordAllergyDisclosure(id, allergens) {
+    recordAllergyDisclosure(id, { allergens, needsClarification, resolves }) {
       return store.mutate(id, state => {
         const existing = orderingProfile(state).allergens;
         const additions = allergens.filter(name => !existing.includes(name));
-        if (!additions.length) return;
+        const current = state.allergyClarification ?? null;
+        const pending = needsClarification ? randomUUID() :
+          current && resolves === current && allergens.length ? null : current;
+        if (!additions.length && pending === current) return current;
         state.chatAllergens = [...(state.chatAllergens ?? []), ...additions];
+        state.allergyClarification = pending;
         state.cart.revision++;
         state.confirmation = null;
+        return pending;
       });
     },
     updateProfile(id, profile) {
