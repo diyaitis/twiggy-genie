@@ -171,6 +171,7 @@ export async function createApp(options = {}) {
     const args = { orderId: req.params.orderId };
     const first = await commerce.invoke(req.userId, 'track_order', args);
     const emit = beginEvents(res);
+    res.write('retry: 1000\n\n');
     emit('order', first);
     if (['DELIVERED', 'CANCELLED'].includes(first.status)) return res.end();
     let previous = first.status;

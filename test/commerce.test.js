@@ -295,6 +295,41 @@ test('approved cancellation is terminal and idempotent', async t => {
   assert.deepEqual(await a.call('track_order'), cancelled);
 });
 
+test('a reconnected delivery stream starts with the latest snapshot for the signed-in owner', async t => {
+  const owner = await account();
+  const visitor = await account();
+  t.after(owner.close);
+  t.after(visitor.close);
+  const placed = await order(owner, rice);
+  const path = base + '/api/orders/' + placed.orderId + '/events';
+  const connect = token => fetch(path, {
+    headers: { Cookie: 'twiggy_session=' + token }, signal: AbortSignal.timeout(5000),
+  });
+  async function firstSnapshot() {
+    const response = await connect(owner.token);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+    let buffer = '';
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      buffer += chunk;
+      const packets = buffer.split('\n\n');
+      buffer = packets.pop();
+      const frame = packets.find(packet => packet.startsWith('event: order\n'));
+      if (frame) return JSON.parse(frame.slice('event: order\ndata: '.length));
+    }
+    assert.fail('The delivery stream closed without sending its current order snapshot');
+  }
+
+  assert.equal((await firstSnapshot()).status, 'PLACED');
+  now += 25000;
+  const resumed = await firstSnapshot();
+  assert.equal(resumed.orderId, placed.orderId);
+  assert.equal(resumed.status, 'PREPARING');
+  const forbidden = await connect(visitor.token);
+  assert.equal(forbidden.status, 404);
+  assert.equal((await forbidden.json()).code, 'order_not_found');
+});
+
 test('password sign-up, login and logout establish and revoke a cookie session', async () => {
   const credentials = { email: 'signup@example.test', password: 'a long test password' };
   const signup = await post('/api/auth/signup', { ...credentials, profile: { ...initialProfile, address: '19 Test Lane' } });

@@ -114,14 +114,19 @@ const statusLabels = {
   PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Preparing', OUT_FOR_DELIVERY: 'On the way',
   DELIVERED: 'Delivered', CANCELLED: 'Cancelled',
 };
+const deliverySteps = Object.keys(statusLabels).slice(0, 5);
+const terminalOrder = order => order.status === 'DELIVERED' || order.status === 'CANCELLED';
+
 function orderView(box, order) {
   box.replaceChildren(el('strong', '', statusLabels[order.status]),
     el('small', '', order.lines.map(line => line.quantity + ' × ' + line.name).join(', ') + ' · ' + rupee(order.total)));
   if (order.status === 'CANCELLED') return;
   const checkpoints = el('ol');
   const reached = new Set(order.timeline.map(step => step.status));
-  for (const [status, label] of Object.entries(statusLabels).slice(0, 5)) {
-    checkpoints.append(el('li', reached.has(status) ? 'visited' : '', label));
+  for (const status of deliverySteps) {
+    const step = el('li', reached.has(status) ? 'visited' : '', statusLabels[status]);
+    if (status === order.status) step.setAttribute('aria-current', 'step');
+    checkpoints.append(step);
   }
   box.append(checkpoints);
   if (!['OUT_FOR_DELIVERY', 'DELIVERED'].includes(order.status)) {
@@ -131,23 +136,74 @@ function orderView(box, order) {
     }));
   }
 }
-function track(order) {
-  const old = state.orderStreams.get(order.orderId);
-  old?.source?.close();
-  const box = old?.box ?? el('div', 'order-box');
-  orderView(box, order);
-  if (!old) append(box);
-  if (['DELIVERED', 'CANCELLED'].includes(order.status)) {
-    state.orderStreams.set(order.orderId, { box });
+function clearTrackingNote(entry) {
+  clearTimeout(entry.noticeTimer);
+  entry.noticeTimer = undefined;
+  entry.box.querySelector('.tracking-note')?.remove();
+}
+function closeTrackingStream(entry) {
+  entry.source?.close();
+  entry.source = undefined;
+  clearTrackingNote(entry);
+}
+function updateTracking(entry, order) {
+  if (order.status === entry.order?.status) return;
+  if (entry.order && (terminalOrder(entry.order) ||
+      (order.status !== 'CANCELLED' && deliverySteps.indexOf(order.status) < deliverySteps.indexOf(entry.order.status)))) {
     return;
   }
-  const source = new EventSource('/api/orders/' + encodeURIComponent(order.orderId) + '/events');
-  state.orderStreams.set(order.orderId, { box, source });
-  source.addEventListener('order', event => {
-    const update = JSON.parse(event.data);
-    orderView(box, update);
-    if (['DELIVERED', 'CANCELLED'].includes(update.status)) source.close();
+  entry.order = order;
+  orderView(entry.box, order);
+  if (terminalOrder(order)) closeTrackingStream(entry);
+}
+function connectTracking(entry) {
+  if (entry.source || terminalOrder(entry.order)) return;
+  clearTrackingNote(entry);
+  const source = new EventSource('/api/orders/' + encodeURIComponent(entry.order.orderId) + '/events');
+  entry.source = source;
+  source.addEventListener('open', () => {
+    if (entry.source === source) clearTrackingNote(entry);
   });
+  source.addEventListener('order', event => {
+    if (entry.source === source) updateTracking(entry, JSON.parse(event.data));
+  });
+  source.addEventListener('error', () => {
+    if (entry.source !== source) return;
+    if (source.readyState === EventSource.CLOSED) {
+      closeTrackingStream(entry);
+      const note = el('div', 'tracking-note');
+      note.append(el('small', '', 'Delivery updates paused.'),
+        button('Retry tracking', 'link', () => connectTracking(entry)));
+      entry.box.append(note);
+      return;
+    }
+    // The server rotates healthy streams, so only show a notice for a longer gap.
+    entry.noticeTimer ??= setTimeout(() => {
+      const note = el('small', 'tracking-note', 'Reconnecting to delivery updates…');
+      note.setAttribute('role', 'status');
+      entry.box.append(note);
+    }, 2500);
+  });
+}
+function track(order) {
+  let entry = state.orderStreams.get(order.orderId);
+  if (!entry) {
+    entry = { box: el('div', 'order-box') };
+    state.orderStreams.set(order.orderId, entry);
+    updateTracking(entry, order);
+    append(entry.box);
+  } else updateTracking(entry, order);
+  connectTracking(entry);
+  return entry.box;
+}
+async function restoreTracking() {
+  const profile = state.profile;
+  if (!profile) return;
+  const { orders } = await request('/api/orders');
+  if (state.profile !== profile) return;
+  for (const order of orders.reverse()) {
+    if (!terminalOrder(order)) track(order);
+  }
 }
 
 const traces = {
@@ -268,7 +324,7 @@ function setMode(signup) {
 }
 function clearConversation() {
   for (const node of messages.querySelectorAll(':scope > :not(.welcome,.suggestions)')) node.remove();
-  for (const entry of state.orderStreams.values()) entry.source?.close();
+  for (const entry of state.orderStreams.values()) closeTrackingStream(entry);
   state.orderStreams.clear();
 }
 
@@ -305,7 +361,7 @@ $('#account-form').addEventListener('submit', async event => {
     showProfile();
     accountDialog.close();
     clearConversation();
-    await refreshCart();
+    await Promise.allSettled([refreshCart(), restoreTracking()]);
   } catch (error) { $('#account-error').textContent = error.message; }
 });
 $('#profile-form').addEventListener('submit', async event => {
@@ -339,6 +395,12 @@ $('#orders').addEventListener('click', async () => {
     history.replaceChildren(...(orders.length ? orders.map(order => {
       const box = el('div', 'order-box');
       orderView(box, order);
+      if (!terminalOrder(order)) box.append(button('Track order', 'link', () => {
+        ordersDialog.close();
+        const card = track(order);
+        card.tabIndex = -1;
+        card.focus();
+      }));
       return box;
     }) : [el('p', '', 'You haven’t placed an order yet.')]));
   } catch (error) { history.textContent = error.message; }
@@ -357,4 +419,4 @@ const choiceLoad = request('/api/cities').then(result => {
 const identityLoad = request('/api/profile').then(result => { state.profile = result.profile; });
 await Promise.allSettled([choiceLoad, identityLoad]);
 showProfile();
-try { await refreshCart(); } catch { /* Chat can retry the cart. */ }
+await Promise.allSettled([refreshCart(), restoreTracking()]);
