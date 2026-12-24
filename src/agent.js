@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { allergen, cuisines, deliveryFee, dishes, normalize, restaurants } from './catalogue.js';
+import { allergen, cuisines, deliveryFee, dishes, normalize, restaurants, stricterDiet } from './catalogue.js';
 import { connectGenie } from './mcp.js';
 import { DomainError } from './store.js';
 
@@ -109,7 +109,8 @@ export function parseRequest(message) {
   const text = requestText(message);
   const budget = text.match(/\b(under|less than|below|up to|max(?:imum)?|budget(?: of| is)?|within)\s*(?:₹|rs\.?\s*|inr\s*)?\s*([\d,]+)(?![\d,])(?!\s*(?:min(?:ute)?s?|m\b))/i);
   const cost = budget && Number(budget[2].replaceAll(',', '')) - (/under|below|less/.test(budget[1]) ? 1 : 0);
-  const time = text.match(/\b(?:within|in|under|by|less than|arrives in)\s*(\d{1,3})\s*(?:minutes?|mins?|m\b)/i);
+  const time = text.match(/\b(within|in|under|by|less than|arrives in)\s*(\d{1,3})\s*(?:minutes?|mins?|m)\b/i);
+  const maxEtaMinutes = time ? Number(time[2]) - (time[1] === 'under' || time[1] === 'less than' ? 1 : 0) : undefined;
   const excluded = [
     ...declaredAllergens(text),
     ...[...text.matchAll(exclusion)].flatMap(([, phrase]) => allergensIn(phrase)),
@@ -136,7 +137,7 @@ export function parseRequest(message) {
   return {
     q: requestedDish ?? place, restaurantName: place, cuisine, spice, diet,
     excludeAllergens: excluded.length ? [...new Set(excluded)] : undefined,
-    budget: cost !== null ? cost : undefined, maxEtaMinutes: time ? Number(time[1]) : undefined,
+    budget: cost !== null ? cost : undefined, maxEtaMinutes,
     quantity: count && !specificName?.startsWith(count[1] + ' ') ? quantityValue(count[1]) : undefined,
     sort: /\b(cheap(?:est)?|lowest price|affordable)\b/.test(text) ? 'price' :
       /\b(fast(?:est)?|quick(?:est)?)\b/.test(text) ? 'eta' : undefined,
@@ -274,10 +275,11 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
   const suggest = async (text, options, plan, hinglish) => {
     await save({ options, plan, hinglish });
     const { profile, chatAllergens = [] } = await store.read(userId);
+    const diet = stricterDiet(profile.diet, plan.diet);
     const appliedFilters = {
       budget: Math.min(profile.budget, plan.budget ?? Infinity),
       maxEtaMinutes: plan.maxEtaMinutes,
-      diets: [...new Set([profile.diet, plan.diet].filter(Boolean))],
+      diets: diet === 'nonveg' ? [] : [diet],
       excludeAllergens: [...new Set([...profile.allergens, ...chatAllergens, ...(plan.excludeAllergens ?? [])].map(allergen))],
     };
     return answer(text, { appliedFilters, options: options.map(dish => {

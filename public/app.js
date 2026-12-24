@@ -222,7 +222,7 @@ function showResult(result, bubble) {
       const labels = ['Up to ' + rupee(filters.budget) + ' with delivery'];
       if (filters.maxEtaMinutes !== undefined) labels.push('Within ' + filters.maxEtaMinutes + ' min');
       labels.push(...filters.diets.map(diet => diets[diet]));
-      if (filters.excludeAllergens.length) labels.push('Catalogue excludes ' + filters.excludeAllergens.join(', '));
+      if (filters.excludeAllergens.length) labels.push('No declared ' + filters.excludeAllergens.join(', '));
       summary.append(el('span', '', labels.join(' · ')));
       append(summary);
     }

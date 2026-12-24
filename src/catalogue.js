@@ -62,10 +62,11 @@ export const eta = (profile, restaurant, dish) => dish.prepMinutes + travelMinut
 const permitted = {
   jain: ['jain'], veg: ['jain', 'veg'], eggetarian: ['jain', 'veg', 'egg'], nonveg: ['jain', 'veg', 'egg', 'nonveg'],
 };
+export const stricterDiet = (first, second = 'nonveg') =>
+  permitted[first].length <= permitted[second].length ? first : second;
 
 export function constraintIssue(dish, profile, filters = {}) {
-  if (!permitted[profile.diet].includes(dish.diet) ||
-      (filters.diet && !permitted[filters.diet].includes(dish.diet))) return 'diet_violation';
+  if (!permitted[stricterDiet(profile.diet, filters.diet)].includes(dish.diet)) return 'diet_violation';
   const excluded = [...profile.allergens, ...(filters.excludeAllergens ?? [])].map(allergen);
   if (dish.allergens.map(allergen).some(item => excluded.includes(item) ||
       (excluded.includes('nuts') && ['peanut', 'tree nut'].includes(item)))) return 'allergen_violation';

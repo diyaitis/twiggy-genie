@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   allergensSchema, constraintIssue, deliveryFee, dietSchema, dishes, distanceKm, eta, filteredMenu,
-  findRestaurant, profileSchema, restaurants, search, spiceSchema, viewDish, viewRestaurant,
+  findRestaurant, profileSchema, restaurants, search, spiceSchema, stricterDiet, viewDish, viewRestaurant,
 } from './catalogue.js';
 import { DomainError } from './store.js';
 
@@ -132,13 +132,12 @@ function validateCart(state) {
   return view;
 }
 
-const dietRank = ['jain', 'veg', 'eggetarian', 'nonveg'];
 function tighterLimits(previous, input) {
   const minimum = (a, b) => Math.min(a ?? Infinity, b ?? Infinity);
   return {
     budget: minimum(previous.budget, input.budget),
     maxEtaMinutes: minimum(previous.maxEtaMinutes, input.maxEtaMinutes),
-    diet: dietRank[Math.min(dietRank.indexOf(previous.diet ?? 'nonveg'), dietRank.indexOf(input.diet ?? 'nonveg'))],
+    diet: stricterDiet(previous.diet ?? 'nonveg', input.diet),
     excludeAllergens: [...new Set([...(previous.excludeAllergens ?? []), ...(input.excludeAllergens ?? [])])],
   };
 }
