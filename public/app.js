@@ -215,6 +215,17 @@ const dishDietLabels = { jain: 'Jain-friendly', veg: 'Vegetarian', egg: 'Contain
 function showResult(result, bubble) {
   bubble.textContent = result.text;
   if (result.options?.length) {
+    if (result.appliedFilters) {
+      const filters = result.appliedFilters;
+      const summary = el('div', 'fit-summary');
+      summary.append(el('strong', '', 'Why these fit'));
+      const labels = ['Up to ' + rupee(filters.budget) + ' with delivery'];
+      if (filters.maxEtaMinutes !== undefined) labels.push('Within ' + filters.maxEtaMinutes + ' min');
+      labels.push(...filters.diets.map(diet => diets[diet]));
+      if (filters.excludeAllergens.length) labels.push('Catalogue excludes ' + filters.excludeAllergens.join(', '));
+      summary.append(el('span', '', labels.join(' · ')));
+      append(summary);
+    }
     const choices = el('div', 'options');
     for (const dish of result.options) {
       const option = button('', 'option', () => chat({ action: { type: 'select', dishId: dish.id } }, 'Add ' + dish.name));

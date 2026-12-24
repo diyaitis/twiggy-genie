@@ -122,6 +122,8 @@ footer { display:flex; justify-content:space-between; color:#77675d; font-size:1
 .cart-totals .grand { font-weight:800; color:var(--ink); font-size:16px; margin-top:9px; }
 .cart-items .primary { width:100%; }
 .order-box { padding:11px 13px; width:min(100%, 460px); border:1px solid #dbe4d8; background:#f3f7ed; border-radius:12px; color:var(--green); }
+.fit-summary { width:min(100%, 460px); padding:10px 13px; border-radius:12px; background:#edf3e9; color:#315b3f; font-size:12px; line-height:1.5; }
+.fit-summary strong { display:block; font-size:12px; }
 .order-box ol { display:flex; justify-content:space-between; font-size:10px; list-style:none; padding:8px 0 0; gap:4px; margin:0; }
 .order-box li { flex:1; border-top:3px solid #dbe2d6; padding-top:4px; color:#676e61; }
 .order-box li.visited { border-color:#58845c; color:#315b3f; font-weight:750; }

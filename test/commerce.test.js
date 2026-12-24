@@ -168,6 +168,19 @@ test('my usual ranks repeat dishes, skips cancelled orders, and rechecks current
   assert.equal(reordered.order, undefined);
 });
 
+test('suggestions report the applied profile and request limits', async t => {
+  const a = await account();
+  t.after(a.close);
+  const result = await chat(a, 'Find vegetarian food under ₹300 in 30 minutes, no milk.');
+  assert.ok(result.options.length);
+  assert.equal(result.appliedFilters.budget, 299);
+  assert.equal(result.appliedFilters.maxEtaMinutes, 30);
+  assert.deepEqual(result.appliedFilters.diets, ['veg']);
+  assert.deepEqual(new Set(result.appliedFilters.excludeAllergens), new Set(['peanut', 'milk']));
+  assert.ok(result.options.every(dish => dish.estimatedDeliveredTotal <= 299 && dish.etaMinutes <= 30 &&
+    !dish.allergens.includes('milk') && !dish.allergens.includes('peanut')));
+});
+
 test('reorder quotes the current price and carries the affordable quantity into the preview', async t => {
   const a = await account();
   t.after(a.close);

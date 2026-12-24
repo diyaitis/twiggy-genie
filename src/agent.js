@@ -273,7 +273,14 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
   };
   const suggest = async (text, options, plan, hinglish) => {
     await save({ options, plan, hinglish });
-    return answer(text, { options: options.map(dish => {
+    const { profile, chatAllergens = [] } = await store.read(userId);
+    const appliedFilters = {
+      budget: Math.min(profile.budget, plan.budget ?? Infinity),
+      maxEtaMinutes: plan.maxEtaMinutes,
+      diets: [...new Set([profile.diet, plan.diet].filter(Boolean))],
+      excludeAllergens: [...new Set([...profile.allergens, ...chatAllergens, ...(plan.excludeAllergens ?? [])].map(allergen))],
+    };
+    return answer(text, { appliedFilters, options: options.map(dish => {
       const suggestedQuantity = dish.suggestedQuantity ?? plan.quantity ?? 1;
       return { ...dish, suggestedQuantity, estimatedDeliveredTotal: dish.price * suggestedQuantity + deliveryFee };
     }) });
