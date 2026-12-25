@@ -13,7 +13,7 @@ npm ci
 npm start
 ```
 
-Open `http://127.0.0.1:3000`. The app creates its SQLite database in `.state/`. Copy `.env.example` to `.env` to customize the environment. Run `npm run seed` to rebuild the synthetic JSON and CSV catalogue. Run `npm test` for integration tests and `npm run eval` for the 60 synthetic intents.
+Open `http://127.0.0.1:3000`. The app creates its SQLite database in `.state/`. Copy `.env.example` to `.env` to customize the environment. Run `npm run seed` to rebuild the synthetic JSON and CSV catalogue. Run `npm test` for integration and catalogue integrity checks, and `npm run eval` for the 60 synthetic intents. The catalogue tests verify the fixture counts, unique IDs, restaurant references, valid fields, guardrail coverage, JSON/CSV parity, and byte-for-byte reproducibility of the seed command.
 
 ### Test accounts
 
