@@ -336,6 +336,8 @@ function setMode(signup) {
   $('#account-error').textContent = '';
 }
 function clearConversation() {
+  state.lastReply = null;
+  globalThis.speechSynthesis?.cancel();
   for (const node of messages.querySelectorAll(':scope > :not(.welcome,.suggestions)')) node.remove();
   for (const entry of state.orderStreams.values()) closeTrackingStream(entry);
   state.orderStreams.clear();
