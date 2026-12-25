@@ -9,7 +9,7 @@ flowchart LR
     Browser -->|"Profile, cart and orders"| HTTP["Commerce REST API"]
     Tools --> Commerce["Commerce services"]
     HTTP --> Commerce
-    Commerce --> Catalogue["Seeded catalogue"]
+    Commerce --> Catalogue["Official v1 catalogue"]
     Commerce --> State["SQLite or PostgreSQL"]
     Commerce --> Lifecycle["Clock-based status simulator"]
     Lifecycle -->|"SSE progress"| Browser
@@ -22,9 +22,9 @@ flowchart LR
 | `users` | User ID, optional unique email, salted scrypt password hash, a versioned commerce aggregate. Eval and demo users omit account credentials. |
 | `sessions` | SHA-256 digest of opaque random bearer, owning user ID and expiry. Browser sessions use an HTTP-only same-site cookie. |
 | Commerce aggregate | Profile, cart and its revision, latest confirmation, Genie interaction state, and order snapshots. State updates use compare-and-swap on the database revision. |
-| Catalogue | Read-only restaurant and dish records indexed by city and restaurant ID, with prices, dietary markers, allergens, preparation time and coordinates. |
+| Catalogue | Organizer JSON/CSV in `data/official/` → deterministic adapter → read-only restaurant/dish records indexed by city and original IDs (R001–R120, D0001–D3000); prices, Jain flags, raw allergens, spice levels, prep time, coordinates and open status preserved. |
 
-A cart update verifies diet, allergens, open status, ETA, and the delivered total, then increments the cart revision and invalidates its preview. A snapshot retains the address, quantities and pricing at order time. Placement consumes the confirmation and clears the cart in the same atomic update. Optimistic revision checks serialize competing writes per user. Separate users can update independently.
+A cart update verifies diet, allergens, open status, ETA, and the delivered total, then increments the cart revision and invalidates its preview. A snapshot retains the address, quantities and pricing at order time. Placement consumes the confirmation and clears the cart in the same atomic update. Optimistic revision checks serialize competing writes per user. Separate users can update independently. Versioned catalogue state invalidates obsolete synthetic cart IDs, chat options and confirmations when the official catalogue is introduced, while preserving credentials, preferences and immutable order snapshots.
 
 ## Confirmation contract
 
@@ -39,7 +39,7 @@ An ambiguous allergy creates a per-user clarification record and invalidates the
 ## Trade-offs
 
 - **Persistence** · A per-user aggregate keeps cart, confirmation, and order changes atomic across replicas. For high order volumes, separate order rows would allow cheaper history pagination and cleanup. Rate limits are per process.
-- **ETA and availability** · The simulator projects status from order creation time, so restarts preserve progress without worker queues. A menu or search computes the delivery distance and travel time once per restaurant and adds each dish’s prep time. Quotes use seeded restaurant availability and neighbourhood coordinates.
-- **Allergen scope** · The app enforces the synthetic catalogue’s declared allergens and known synonyms. A production catalogue would require verified ingredient and cross-contact data.
+- **ETA and availability** · The simulator projects status from order creation time, so restarts preserve progress without worker queues. A menu or search computes the delivery distance and travel time once per restaurant and adds each dish’s prep time. Quotes use organizer restaurant coordinates and availability, demo address coordinates (or explicit latitude/longitude), and rounded-up distance-based travel at 3 min/km plus prep time. This is a simulator, not measured traffic.
+- **Allergen scope** · The app enforces the official challenge catalogue’s declared allergens and known synonyms. A production catalogue would require verified ingredient and cross-contact data.
 - **MCP transport** · The external endpoint is stateless Streamable HTTP. Genie connects to the same MCP server registration through the SDK in-memory transport after cookie authentication, avoiding a self-request on serverless hosts. Status SSE is a separate, scoped HTTP endpoint.
 - **Preference memory** · “My usual” ranks dishes from recent orders by frequency, with recency breaking ties. Cancelled orders are skipped. Genie checks current menu prices, ETA, and restrictions before recommending a dish. A remembered portion count can decrease to fit the delivered budget and the card shows the difference. An explicit portion count carries into alternatives and the checkout preview.

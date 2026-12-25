@@ -1,7 +1,7 @@
 import express from 'express';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { cities, profileFor, profileSchema } from './catalogue.js';
+import { cities, profileFor, profileSchema, migrateCatalogueState } from './catalogue.js';
 import { createCommerce } from './commerce.js';
 import { createMcpHandler } from './mcp.js';
 import { runGenie } from './agent.js';
@@ -66,7 +66,7 @@ function ownOrigin(req, origin) {
 }
 
 export async function createApp(options = {}) {
-  const store = await openStore({ databaseUrl: process.env.DATABASE_URL, sqlitePath: process.env.SQLITE_PATH, ...options });
+  const store = await openStore({ databaseUrl: process.env.DATABASE_URL, sqlitePath: process.env.SQLITE_PATH, ...options, migrateState: migrateCatalogueState });
   const commerce = createCommerce(store, options);
   const app = express();
   app.disable('x-powered-by');

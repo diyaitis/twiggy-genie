@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-const data = new URL('../data/', import.meta.url);
+const data = new URL('../data/synthetic/', import.meta.url);
 const load = name => readFileSync(new URL(name, data), 'utf8');
 const { cities, restaurants, dishes } = JSON.parse(load('catalogue.json'));
 const restaurantIds = new Set(restaurants.map(row => row.id));
@@ -106,7 +106,7 @@ test('CSV exports match every JSON record and field', () => {
 test('the seed command reproduces the committed fixture files byte-for-byte', () => {
   const temp = mkdtempSync(join(tmpdir(), 'twiggy-catalogue-'));
   try {
-    execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/seed.js', import.meta.url))], { cwd: temp });
+    execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/seed-synthetic.js', import.meta.url))], { cwd: temp });
     for (const name of ['catalogue.json', 'restaurants.csv', 'dishes.csv']) {
       assert.equal(readFileSync(join(temp, 'data', name), 'utf8'), load(name), name);
     }

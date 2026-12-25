@@ -5,7 +5,7 @@ import { DomainError } from './store.js';
 
 const dishNames = [...new Set([...dishes.values()].map(dish => dish.name.split(' · ')[0].toLowerCase()))]
   .sort((a, b) => b.length - a.length);
-const restaurantNames = [...new Set([...restaurants.values()].map(row => row.name.toLowerCase()))];
+const restaurantNames = [...new Set([...restaurants.values()].map(row => normalize(row.name)))];
 const keywords = /\b(paneer|pizza|biryani|dosa|idli|noodles|momos|rice|roti|dal|tofu|chicken|thali)\b/i;
 const exclusion = /\b(?:no|avoid|without|exclude|allergic to|allergy to)\s+([\w, &-]+?)(?=[.!?;]|\b(?:under|within|from|for|i am|i'm|and i|please|arriv)\b|$)/gi;
 const ingredient = /\b(tree nuts?|peanuts?|groundnuts?|moongfali|nuts?|milk|dairy|doodh|eggs?|anda|ande|wheat|gluten|soy(?:a)?|sesame|til|mustard|cashews?|almonds?|shellfish|fish)\b/gi;
@@ -122,20 +122,28 @@ export function parseRequest(message) {
         /\b(veg(?:etarian)?|vegan)\b/.test(text) ? 'veg' : undefined;
   if (/\bvegan\b/.test(text)) excluded.push('milk', 'egg');
   const cuisine = cuisines.find(name => text.includes(name.toLowerCase())) ??
-    (/\bchinese\b/.test(text) ? 'Indo-Chinese' : undefined);
-  const place = restaurantNames.find(name => text.includes(name));
+    (/\bchinese\b/.test(text) && cuisines.includes('Indo-Chinese') ? 'Indo-Chinese' :
+      /\bdessert[s]?\b/.test(text) && cuisines.includes('Desserts') ? 'Desserts' : undefined);
+  const namedPlace = text.match(/\bfrom\s+([^,.!?]+?)(?=\s+(?:under|within|with|without|for|please)\b|[,.!?]|$)/)?.[1];
+  const place = restaurantNames.find(name => normalize(text).includes(name)) ??
+    (namedPlace && !/^(?:a |the |any |some )?restaurant\b/.test(namedPlace) ? normalize(namedPlace) : undefined);
+  const restaurantId = [...restaurants.values()].find(row => normalize(row.name) === place)?.id;
   const namedRequest = text.match(/^(?:please )?(?:order|add|buy|get me|i want)\s+(?:\d+\s+|an?\s+)?([a-z][a-z &-]*?)(?=\s+(?:under|within|below|in|with|without|from|at|no|please)\b|[,.!]|$)/)?.[1]?.trim();
-  const genericWords = /\b(?:the|a|an|and|something|anything|food|meal|dinner|lunch|breakfast|veg|vegetarian|vegan|jain|spicy|mild|medium|fast|fastest|quick|quickest|cheap|cheapest|south indian|north indian|indo[ -]chinese)\b/g;
-  const specificName = literalName(text);
+  const genericWords = /\b(?:the|a|an|and|something|anything|food|meal|dinner|lunch|breakfast|veg|vegetarian|vegan|jain|spicy|mild|medium|fast|fastest|quick|quickest|cheap|cheapest|light|nice|healthy|dessert[s]?|south indian|north indian|indo[ -]chinese|chinese|street food)\b/g;
+  const literal = literalName(text);
+  // Match common shorthand like "chicken biryani" to a catalogue name without
+  // allowing a more general "chicken" query to select an unrelated dish.
+  const shorthand = text.match(/\b(?:chicken|paneer|mutton|egg|veg)\s+biryani(?:s)?\b/)?.[0]?.replace(/biryanis$/, 'biryani');
+  const specificName = literal ?? (shorthand && dishNames.some(name => name.includes(shorthand)) ? shorthand : undefined);
   const requestedDish = specificName ?? text.replace(/no\s+\w+/g, '').match(keywords)?.[0] ??
     (namedRequest?.replace(genericWords, '').trim() ? namedRequest : undefined);
   const spice = /\b(less spicy|not spicy|mild|no spice)\b/.test(text) ? 'mild' :
     /\b(medium spice|medium spicy)\b/.test(text) ? 'medium' : /\bspicy\b/.test(text) ? 'spicy' : undefined;
   const count = text.match(new RegExp('^(?:please )?(?:(?:order|reorder|add|get me|buy|i want|find|show me)\\s+)?' +
-    quantityPattern + '\\s+(?:portions? of |servings? of |x )?(?=[a-z])', 'i')) ?? text.match(bareReorderQuantity);
+    quantityPattern + '\\s+(?:portions? of |servings? of |x )?(?=[a-z])', 'i')) ?? text.match(bareReorderQuantity) ?? text.match(new RegExp('\\bfor\\s+' + quantityPattern + '(?:\\s+(?:people|persons?|portions?|servings?))?\\b', 'i'));
   const minRating = text.match(/\b([1-5](?:\.\d)?)\s*(?:\+?\s*stars?|\+)/)?.[1];
   return {
-    q: requestedDish ?? place, restaurantName: place, cuisine, spice, diet,
+    q: requestedDish ?? place, restaurantName: place, restaurantId, cuisine, spice, diet,
     excludeAllergens: excluded.length ? [...new Set(excluded)] : undefined,
     budget: cost !== null ? cost : undefined, maxEtaMinutes,
     quantity: count && !specificName?.startsWith(count[1] + ' ') ? quantityValue(count[1]) : undefined,
@@ -147,7 +155,7 @@ export function parseRequest(message) {
 
 const bedrockPlan = z.object({
   dish: z.string().max(60).nullable(),
-  cuisine: z.enum(['North Indian', 'South Indian', 'Biryani', 'Indo-Chinese', 'Pizza']).nullable(),
+  cuisine: z.enum(cuisines).nullable(),
   spice: z.enum(['mild', 'medium', 'spicy']).nullable(),
 });
 
@@ -161,7 +169,7 @@ async function interpret(message) {
       method: 'POST', signal: AbortSignal.timeout(4500),
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        system: [{ text: 'Classify a food preference. Return JSON only with keys dish, cuisine, spice. Use null for any field the user did not request. Cuisine must be North Indian, South Indian, Biryani, Indo-Chinese or Pizza. Spice must be mild, medium or spicy. Never infer permission to order.' }],
+        system: [{ text: 'Classify a food preference. Return JSON only with keys dish, cuisine, spice. Use null for any field the user did not request. Cuisine must be one of ' + cuisines.join(', ') + '. Spice must be mild, medium or spicy. Never infer permission to order.' }],
         messages: [{ role: 'user', content: [{ text: message }] }],
         inferenceConfig: { maxTokens: 150, temperature: 0 },
       }),
@@ -428,7 +436,7 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     const previous = chat?.clarifying?.plan ?? chat?.plan;
     let plan = continuePlan(previous, current, alternateDish.test(text));
     const explicit = !/\b(?:do not|don't|never)\s+(?:order|buy|place|add)\b/.test(text) &&
-      (ordersWord.test(normalizedRequest) || (!browsing.test(text) && chat?.clarifying?.explicit));
+      (ordersWord.test(normalizedRequest) || (!browsing.test(text) && (chat?.clarifying?.explicit || (current.q && current.quantity !== undefined))));
     if (!plan.q && !plan.cuisine && !plan.spice && !plan.diet && !plan.budget && !plan.maxEtaMinutes) {
       const fallback = await interpret(text);
       if (fallback) plan = merge(plan, fallback);
@@ -440,6 +448,10 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       }
     }
     const { restaurantName, ...filters } = plan;
+    if (restaurantName && !plan.restaurantId && !restaurantNames.includes(restaurantName)) {
+      await save({ clarifying: { plan: editLimits(plan), explicit }, hinglish });
+      return answer('I couldn’t find that restaurant in the available catalogue. Would you like to choose another restaurant?');
+    }
     // An explicit dish request never falls back to an unrelated food. Only names and structured fields cross into Genie.
     const foodCue = plan.q || plan.cuisine || plan.spice || plan.diet || plan.budget || plan.maxEtaMinutes || plan.sort;
     if (!foodCue) {
@@ -453,7 +465,8 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     if (!choices.length) {
       await save({ clarifying: { plan, explicit }, hinglish });
       return answer('I couldn’t find an available match within your preferences and ' + rupees(cap) +
-        ' budget. Would you like to try a different dish or delivery time?');
+        ' budget. ' + (plan.quantity > 1 ? 'I won’t exceed your saved budget; orders above ₹2,000 require a second approval. Would you like fewer portions or to update your budget?'
+          : 'Would you like to try a different dish or delivery time?'));
     }
     if (explicit) {
       const best = choices[0];

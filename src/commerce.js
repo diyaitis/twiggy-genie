@@ -22,7 +22,7 @@ const filter = {
 const dishShape = z.object({
   id: key, restaurantId: key, name: z.string(), diet: z.enum(['veg', 'jain', 'egg', 'nonveg']),
   vegetarian: z.boolean(), jainFriendly: z.boolean(), allergens: z.array(z.string()),
-  spice: spiceSchema, price, prepMinutes: z.number(), rating: z.number(), etaMinutes: z.number(),
+  spice: spiceSchema, spiceLevel: z.number().int().min(0).max(5).optional(), price, prepMinutes: z.number(), rating: z.number(), etaMinutes: z.number(),
 });
 const restaurantShape = z.object({
   id: key, name: z.string(), city: z.string(), area: z.string(), cuisine: z.string(),
@@ -40,7 +40,7 @@ const orderShape = totalsShape.extend({ orderId: key, address: z.string(), statu
 export const toolDefinitions = {
   search_restaurants: {
     description: 'Find restaurants and compatible dishes at the delivery address. Search dish or restaurant names with q. maxPrice caps one dish; budget includes the delivery fee. ETA includes preparation and travel.',
-    input: z.object({ ...filter, city: z.string().max(50).optional(), cuisine: z.string().max(60).optional(),
+    input: z.object({ ...filter, city: z.string().max(50).optional(), restaurantId: key.optional(), cuisine: z.string().max(60).optional(),
       includeClosed: z.boolean().optional(), minRating: z.number().min(0).max(5).optional(),
       limit: z.number().int().min(1).max(20).optional() }),
     output: z.object({ restaurants: z.array(restaurantShape.extend({

@@ -7,6 +7,19 @@ export const spiceSchema = z.enum(['mild', 'medium', 'spicy']);
 export const spices = ['mild', 'mild', 'medium', 'spicy'];
 export const deliveryFee = 25;
 const catalogue = JSON.parse(readFileSync(process.env.CATALOGUE_PATH || new URL('../data/catalogue.json', import.meta.url), 'utf8'));
+export const catalogueVersion = catalogue.version ?? 'synthetic-regression-v1';
+// Old carts contain fixture IDs that cannot be translated to real dishes.
+// Clear only the obsolete cart/confirmation/chat; preserve account, allergies and order snapshots.
+export function migrateCatalogueState(state) {
+  if (state.catalogueVersion === catalogueVersion) return state;
+  if (state.cart.lines.some(line => !dishes.has(line.dishId))) {
+    state.cart = { lines: [], revision: state.cart.revision + 1 };
+  }
+  state.confirmation = null;
+  state.chat = null;
+  state.catalogueVersion = catalogueVersion;
+  return state;
+}
 export const cities = catalogue.cities.map(([name, area, lat, lng]) => ({ name, area, lat, lng }));
 const cityAliases = { bangalore: 'Bengaluru', bombay: 'Mumbai', 'new delhi': 'Delhi', madras: 'Chennai', poona: 'Pune' };
 export const cuisines = [...new Set(catalogue.restaurants.map(row => row.cuisine))];
@@ -56,7 +69,8 @@ export function distanceKm(profile, restaurant) {
   return 12742 * Math.asin(Math.sqrt(Math.min(1, a)));
 }
 
-const travelMinutes = distance => 7 + Math.ceil(distance * 3);
+// Simulated travel at 20 km/h. ETA is prep time plus rounded distance-based travel.
+const travelMinutes = distance => Math.ceil(distance * 3);
 export const eta = (profile, restaurant, dish) => dish.prepMinutes + travelMinutes(distanceKm(profile, restaurant));
 
 const permitted = {
@@ -77,7 +91,7 @@ export function viewDish(dish, restaurant, profile, etaMinutes = eta(profile, re
   return {
     id: dish.id, restaurantId: restaurant.id, name: dish.name, diet: dish.diet,
     vegetarian: ['jain', 'veg'].includes(dish.diet), jainFriendly: dish.diet === 'jain',
-    allergens: dish.allergens, spice: spices[dish.spice], price: dish.price, prepMinutes: dish.prepMinutes,
+    allergens: dish.allergens, spice: spices[dish.spice], ...(dish.spiceLevel !== undefined && { spiceLevel: dish.spiceLevel }), price: dish.price, prepMinutes: dish.prepMinutes,
     rating: dish.rating, etaMinutes,
   };
 }
@@ -126,7 +140,7 @@ export function search(profile, filters) {
   if (filters.city && normalize(filters.city) !== normalize(profile.city) &&
       cityAliases[normalize(filters.city)] !== profile.city) return [];
   return (restaurantsByCity.get(profile.city) ?? [])
-    .filter(row => (filters.includeClosed || row.isOpen) &&
+    .filter(row => (!filters.restaurantId || row.id === filters.restaurantId) && (filters.includeClosed || row.isOpen) &&
       (!filters.cuisine || normalize(row.cuisine) === normalize(filters.cuisine)) &&
       row.rating >= (filters.minRating ?? 0))
     .flatMap(row => {

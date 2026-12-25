@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createApp } from '../src/server.js';
-import { connectMcp } from '../src/mcp.js';
+import { fileURLToPath } from 'node:url';
+process.env.CATALOGUE_PATH = fileURLToPath(new URL('../data/synthetic/catalogue.json', import.meta.url));
+const { createApp } = await import('../src/server.js');
+const { connectMcp } = await import('../src/mcp.js');
 
 let app;
 let server;
@@ -74,7 +76,7 @@ test('search respects both profile and request limits, and does not expose descr
     assert.ok(row.isOpen);
     assert.ok(row.distanceKm > 0);
     assert.ok(row.matchingDishes.every(dish => dish.diet === 'jain' && dish.price + 25 <= 200 &&
-      dish.etaMinutes === dish.prepMinutes + 7 + Math.ceil(row.distanceKm * 3)));
+      dish.etaMinutes === dish.prepMinutes + Math.ceil(row.distanceKm * 3)));
   }
 });
 

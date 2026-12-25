@@ -1,0 +1,4 @@
+# Keep organizer-supplied files byte-for-byte as supplied.
+data/official/** -text
+data/catalogue.json text eol=lf
+data/synthetic/** text eol=lf

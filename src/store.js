@@ -17,7 +17,7 @@ export class DomainError extends Error {
   }
 }
 
-export async function openStore({ databaseUrl, sqlitePath = '.state/twiggy.sqlite' } = {}) {
+export async function openStore({ databaseUrl, sqlitePath = '.state/twiggy.sqlite', migrateState = data => data } = {}) {
   const pool = databaseUrl ? new pg.Pool({ connectionString: databaseUrl, max: 5 }) : null;
   if (!pool && sqlitePath !== ':memory:') mkdirSync(dirname(sqlitePath), { recursive: true });
   const sqlite = pool ? null : new DatabaseSync(sqlitePath);
@@ -38,7 +38,7 @@ export async function openStore({ databaseUrl, sqlitePath = '.state/twiggy.sqlit
   async function state(id) {
     const { rows: [row] } = await query('SELECT state, revision FROM users WHERE id = $1', id);
     if (!row) throw new DomainError('unauthorized', 'Sign in to continue.', 401);
-    return { data: JSON.parse(row.state), revision: row.revision };
+    return { data: migrateState(JSON.parse(row.state)), revision: row.revision };
   }
 
   async function issue(id, temporary = false) {
@@ -55,9 +55,9 @@ export async function openStore({ databaseUrl, sqlitePath = '.state/twiggy.sqlit
       const password = credentials && salt + ':' + Buffer.from(await derive(credentials.password, salt, 64)).toString('hex');
       try {
         await query('INSERT INTO users (id, email, password, state) VALUES ($1, $2, $3, $4)',
-          id, credentials?.email ?? null, password ?? null, JSON.stringify({
+          id, credentials?.email ?? null, password ?? null, JSON.stringify(migrateState({
             profile, cart: { lines: [], revision: 0 }, orders: [], confirmation: null, chat: null,
-          }));
+          })));
       } catch (error) {
         if (error.code === '23505' || error.errcode === 2067) {
           throw new DomainError('account_exists', 'An account already uses this email.', 409);

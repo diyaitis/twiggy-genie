@@ -10,7 +10,8 @@
     "start": "node --env-file-if-exists=.env src/server.js",
     "test": "node --test",
     "eval": "node scripts/eval.js",
-    "seed": "node scripts/seed.js"
+    "seed": "node scripts/seed.js",
+    "eval:synthetic": "node scripts/eval-synthetic.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

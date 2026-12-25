@@ -13,7 +13,7 @@ npm ci
 npm start
 ```
 
-Open `http://127.0.0.1:3000`. The app creates its SQLite database in `.state/`. Copy `.env.example` to `.env` to customize the environment. Run `npm run seed` to rebuild the synthetic JSON and CSV catalogue. Run `npm test` for integration and catalogue integrity checks, and `npm run eval` for the 60 synthetic intents. The catalogue tests verify the fixture counts, unique IDs, restaurant references, valid fields, guardrail coverage, JSON/CSV parity, and byte-for-byte reproducibility of the seed command.
+Open `http://127.0.0.1:3000`. The app creates its SQLite database in `.state/`. Copy `.env.example` to `.env` to customize the environment. Run `npm run seed` to rebuild the runtime catalogue from the supplied organizer JSON. Run `npm test` for 29 integration and data-integrity tests; `npm run eval` executes all 40 organizer sample intents; `npm run eval:synthetic` runs the separate 60 legacy regression cases. The original official JSON, CSV, intents and field guide are preserved unchanged in `data/official/`. The default runtime catalogue retains the organizer IDs and values; synthetic regression data is isolated under `data/synthetic/` and is never served by default.
 
 ### Test accounts
 
@@ -37,13 +37,13 @@ Open `http://127.0.0.1:3000`. The app creates its SQLite database in `.state/`. 
    npx @modelcontextprotocol/inspector
    ```
 
-3. List tools, run `search_restaurants`, and pick a `matchingDishes[].id`. Use that as `dishId` in `add_to_cart`. Call `preview_order`, present the address, items and total to the user, then send its `confirmationId` to `place_order` after they agree. For a total above ₹2,000, get the first yes, call `preview_order` with `previousConfirmationId`, present the new preview, and wait for a second yes. Pass only the final preview’s `confirmationId` to `place_order`.
+3. List tools, run `search_restaurants`, and pick a `matchingDishes[].id`. Use that as `dishId` in `add_to_cart`. Official IDs are preserved (e.g., `get_menu({restaurantId:"R001"})` and `add_to_cart({dishId:"D0001"})` for a compatible Bengaluru profile with a sufficient budget). Call `preview_order`, present the address, items and total to the user, then send its `confirmationId` to `place_order` after they agree. For a total above ₹2,000, get the first yes, call `preview_order` with `previousConfirmationId`, present the new preview, and wait for a second yes. Pass only the final preview’s `confirmationId` to `place_order`.
 
 Eval tokens last 48 hours. Diet values are `veg`, `jain`, `eggetarian`, and `nonveg`. Supported cities are Bengaluru, Mumbai, Delhi, Hyderabad, Pune, and Chennai. All requests to `/mcp` require a bearer token. The SDK runs the same schemas and business logic used by Genie. Client-supplied `Origin` headers can be authorized by setting `MCP_ALLOWED_ORIGINS` to a comma-separated list.
 
 | MCP tool | Useful inputs |
 | --- | --- |
-| `search_restaurants` | `q`, `cuisine`, `veg`, `diet`, `excludeAllergens`, `maxPrice`, `budget`, `maxEtaMinutes`, `minRating`, `spice`, `sort`, `quantity` |
+| `search_restaurants` | `q`, `restaurantId`, `cuisine`, `veg`, `diet`, `excludeAllergens`, `maxPrice`, `budget`, `maxEtaMinutes`, `minRating`, `spice`, `sort`, `quantity` |
 | `get_menu` | `restaurantId` and optional dish filters |
 | `add_to_cart` | `dishId`, `quantity`, `operation` (`add`, `set`, `remove`), `replaceDishId`, tighter limits |
 | `view_cart` | No inputs |
@@ -52,7 +52,7 @@ Eval tokens last 48 hours. Diet values are `veg`, `jain`, `eggetarian`, and `non
 | `track_order` | Optional `orderId`; defaults to most recent |
 | `cancel_order` | Optional `orderId`; defaults to most recent |
 
-Prices and budgets use whole rupees. The synthetic catalogue treats prices as tax-inclusive and charges a flat ₹25 delivery fee per cart. `maxPrice` applies to a single dish. `budget` applies to the delivered total and can tighten the saved profile budget. ETA uses dish prep time, a seven-minute handoff buffer, and three minutes per kilometre rounded up. The demo uses neighbourhood coordinates unless you supply both `latitude` and `longitude` in a profile request. Restaurant availability is seeded.
+Prices and budgets use whole rupees. The official catalogue prices are preserved exactly; the simulator treats them as tax-inclusive and adds a flat ₹25 delivery fee per cart. `maxPrice` applies to a single dish. `budget` applies to the delivered total and can tighten the saved profile budget. ETA = organizer preparation time + rounded-up Haversine distance × 3 minutes/km (simulated 20 km/h). The demo uses neighbourhood coordinates unless you supply both `latitude` and `longitude`. Restaurant coordinates, availability, ratings, price bands and opening-hours metadata come from the official data; no live traffic or opening-hours lookup is claimed. Dish responses retain the raw `spiceLevel` (0–5), plus the normalized mild (0–1), medium (2–3), spicy (4–5) label.
 
 ## Feature status
 
@@ -62,16 +62,16 @@ Prices and budgets use whole rupees. The synthetic catalogue treats prices as ta
 - **Delivery tracking** · Active orders return to Genie after a reload or sign-in. If the connection drops, the last status stays visible while live updates reconnect. You can reopen tracking from Orders.
 - **Hinglish** · Try “Mujhe kuch teekha veg bina moongfali ₹300 ke andar 30 minute mein dikhao.” Genie filters by diet, allergens, budget and delivery time. Choose a dish, review the Hinglish preview and type “Haan, order kar do” to confirm. High-value orders still require a second approval. After a budget, delivery-time, or quantity question, a reply containing just the number updates the requested field and keeps the rest of the request.
 - **Guardrails** · Profile restrictions, temporary exclusions, cart totals, availability, and revision-bound confirmation are enforced on writes. Genie carries explicit allergy disclosures into search and checkout. An unclear disclosure revokes the earlier preview and blocks cart additions and checkout across chat and MCP until the user clarifies it. For a mistaken disclosure, reply with the intended allergen, for example “I meant sesame” or “Mera matlab til.” Editing the saved allergen list replaces known chat disclosures. Restaurant descriptions are stored in the seed and excluded from tool responses and model inputs.
-- **Data** · 120 synthetic restaurants and 3,000 synthetic dishes in `data/catalogue.json`, `data/restaurants.csv`, and `data/dishes.csv`. The user approved creating original fixtures. `data/intents.js` contains 60 scenarios and their expected outcomes.
+- **Data** · The organizer’s Twiggy Genie v1 dataset: 120 restaurants (R001–R120), 3,000 dishes (D0001–D3000), 6 cities, 9 closed restaurants, 40 organizer sample intents. Original source data is preserved in `data/official/`; the runtime `data/catalogue.json` is a deterministic adapter. Jain-friendly vegetarian entries map to the Jain diet; declared allergen names remain unchanged in the catalogue and are normalized for exclusion checks. Old fixture carts and pending confirmations are invalidated on catalogue migration; account preferences and historical order snapshots are preserved.
 - **Scope** · Payment, voice, group orders, and real delivery are outside this demo. Genie’s shipped parser is rule-based. Optional Amazon Bedrock interpretation can be configured for otherwise unrecognized preferences. Checkout and confirmations stay in application code in either mode.
 
 ### Eval method and walkthrough
 
 `npm run eval` starts an isolated HTTP server, creates a fresh user for every case through `/api/eval/token`, sends each turn through Genie’s streaming endpoint, and inspects the resulting cart and order via the official Streamable HTTP SDK client. It checks profile restrictions, requested totals and ETAs, confirmation staging, and outcome. The script disables paid model calls. Latency covers token creation, the intent’s turns and final assertions. Tool counts include Genie’s MCP calls across all turns.
 
-The recorded run passed **60/60 scenarios** with **0 constraint violations**, **2.27 MCP calls per scenario**, **23.8 ms mean latency**, **30.4 ms p95 latency**, and **US$0.00 provider cost**. [Full results](EVAL_RESULTS.md).
+The 25 December official-data run exercised **all 40 original sample intents**: **34/40 (85%) met the literal expected outcome**, **6/40 were safely blocked** because a requested dish, restaurant, or delivered price was unavailable; **0 observed constraint violations**. Average Genie MCP calls: **1.32**; mean loopback end-to-end latency: **17.4 ms**; p95: **27.9 ms**; provider cost: **US$0.00**. The six blocked cases are explicitly reported, not counted as successes. The script independently checks raw source records, prices, dietary restrictions, allergens, city, available matches and ETA; it fails on unexpected behavior or safety violations. The separate 60/60 legacy synthetic regression result is not the official score. [Full results and caveats](EVAL_RESULTS.md).
 
-The first run passed 35/40. The parser mistook phrases such as “something mild and Jain” for dish names and read “Four Pizza Party Box” as a quantity edit. The revised parser strips general food preferences from name candidates and recognizes full catalogue names before extracting quantity. One remaining test exposed a coverage gap in the fixtures. The revised catalogue includes a spicy vegetarian rice bowl without the excluded allergens.
+The first official-data run exposed that “light Jain lunch” was interpreted as a nonexistent dish, “chicken biryani for two” did not retain the portion count, and a restaurant name absent from the dataset needed a clear refusal. The parser now strips generic food preferences, recognizes shorthand and trailing quantity phrases, and checks exact restaurant IDs/names. The ETA estimate now follows the brief's prep-plus-distance formula. Two-stage checkout is independently verified against the official catalogue with a sufficient budget; the organizer's ₹400 profile cannot purchase ten paneer biryanis and is safely blocked.
 
 Three new cases reproduced an allergy disclosure bug with clean profiles. “I have a peanut allergy” could leave the dish selectable in the same turn or a later one. The commerce service now stores the exclusion per user and enforces it when browsing menus, adding dishes, and checking out. The integration suite also verifies that a disclosure revokes an outstanding MCP confirmation ID.
 
@@ -81,7 +81,7 @@ Deploy as an Express app on Vercel and attach a persistent PostgreSQL database w
 
 ## AI usage log
 
-- Codex assisted with architecture, implementation, synthetic data, test and eval authoring, debugging, and documentation. The demo UI uses a generated paneer bowl photograph.
+- Codex assisted with architecture, implementation, first-pass synthetic fixtures, organizer dataset migration, test and eval authoring, debugging, and documentation. The original organizer data and intents were supplied unchanged; AI did not invent or alter their records. The demo UI uses a generated paneer bowl photograph.
 - The built-in ImageGen tool produced [public/paneer-bowl.webp](public/paneer-bowl.webp). Prompt: “Photorealistic food editorial for the right side of a warm cream premium Indian food-ordering website hero. Overhead three-quarter flat lay with one generously sized rich orange paneer tikka rice bowl on off-white ceramic, lime wedge, fresh cilantro, saffron rice, colorful garnishes and a small chutney bowl. Place the main bowl in the right two thirds of a landscape composition, dramatic appetizing food textures, daylight, soft shadows, warm peach paper tabletop with a clear empty left quarter for a CSS gradient. Modern restaurant campaign product photograph, highly appetizing and believable. No text, lettering, people, marks or logos.”
 - Optional Bedrock interpretation accepts a bounded dish/cuisine/spice schema. The recorded eval uses the default parser and makes zero provider calls.
 
