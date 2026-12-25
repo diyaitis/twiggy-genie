@@ -77,7 +77,7 @@ export async function createApp(options = {}) {
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+      'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
     });
     if (req.path.startsWith('/api/') || req.path === '/mcp') res.set('Cache-Control', 'no-store');
     const origin = req.get('Origin');
@@ -147,6 +147,15 @@ export async function createApp(options = {}) {
   app.post('/mcp', authenticate(true), rateLimit(600, 60000), createMcpHandler(commerce));
   app.all('/mcp', authenticate(true), (_req, res) => res.set('Allow', 'POST').status(405).end());
 
+  // The invite token is carried in a request body (the share link uses a fragment).
+  // Guests can view the explicitly shared cart and contribute, never place/cancel for its owner.
+  const inviteInput=z.object({invite:z.string().regex(/^[\w-]{32}$/)});
+  const contributionInput=inviteInput.extend({dishId:z.string().min(1).max(100),quantity:z.number().int().min(1).max(30)});
+  app.get('/api/group',auth,async(req,res)=>res.json(await commerce.groupStatus(req.userId)));
+  app.post('/api/group/create',auth,rateLimit(12,60000),async(req,res)=>res.status(201).json(await commerce.createGroup(req.userId)));
+  app.post('/api/group/close',auth,async(req,res)=>res.json(await commerce.closeGroup(req.userId)));
+  app.post('/api/group/join',auth,rateLimit(90,60000),async(req,res)=>res.json(await commerce.groupView(req.userId,inviteInput.parse(req.body).invite)));
+  app.post('/api/group/add',auth,rateLimit(60,60000),async(req,res)=>{const {invite,...data}=contributionInput.parse(req.body);res.json(await commerce.groupAdd(req.userId,invite,data));});
   app.get('/api/cart', auth, async (req, res) => res.json(await commerce.invoke(req.userId, 'view_cart', {})));
   app.get('/api/orders', auth, async (req, res) => {
     res.json({ orders: await commerce.listOrders(req.userId) });
@@ -159,7 +168,7 @@ export async function createApp(options = {}) {
     const input = chatInput.parse(req.body);
     const emit = beginEvents(res);
     try {
-      await runGenie({ store, commerce, userId: req.userId, ...input, emit });
+      await runGenie({ store, commerce, userId: req.userId, ...input, emit, contextOptions: options.contextOptions });
     } catch (error) {
       console.error('Chat failure', error.name);
       emit('result', { text: 'Genie had trouble completing that request. Please try again.', code: 'internal' });

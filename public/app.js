@@ -1,3 +1,4 @@
+import { mountVoice } from './voice.js';
 const $ = selector => document.querySelector(selector);
 const messages = $('#messages');
 const input = $('#message');
@@ -214,6 +215,7 @@ const traces = {
 const dishDietLabels = { jain: 'Jain-friendly', veg: 'Vegetarian', egg: 'Contains egg', nonveg: 'Non-vegetarian' };
 function showResult(result, bubble) {
   bubble.textContent = result.text;
+  state.lastReply = result.text;
   if (result.options?.length) {
     if (result.appliedFilters) {
       const filters = result.appliedFilters;
@@ -257,7 +259,7 @@ function showResult(result, bubble) {
     button('Keep in cart', 'link', () => chat({ message: 'no' }, 'Keep it in my cart')));
     append(approval);
   }
-  if (result.order) track(result.order);
+  if (result.order) { track(result.order); if(groupPoll) { clearInterval(groupPoll);groupPoll=null; $('#group-owner-status').textContent='Invitation closed after checkout.'; } }
 }
 async function chat(body, summary = body.message) {
   if (state.busy) return;
@@ -390,6 +392,7 @@ $('#logout').addEventListener('click', async () => {
   try {
     await request('/api/auth/logout', 'POST');
     state.profile = null;
+    watchSharedCart(false);
     clearConversation();
     showProfile();
     await refreshCart();
@@ -417,6 +420,72 @@ $('#orders').addEventListener('click', async () => {
   } catch (error) { history.textContent = error.message; }
 });
 
+mountVoice({input,record:$('#voice-record'),speak:$('#voice-speak'),language:$('#voice-language'),status:$('#voice-status'),getReply:()=>state.lastReply});
+const groupDialog=$('#group-dialog');
+const inviteFragment=new URLSearchParams(location.hash.slice(1)).get('group');
+let groupPoll=null;
+const groupError=message=>{$('#group-error').textContent=message??'';};
+function watchSharedCart(active){
+  clearInterval(groupPoll);groupPoll=null;
+  $('#group-owner-status').textContent=active?'Invitation active · cart refreshes automatically.':'';
+  if(active)groupPoll=setInterval(async()=>{if(!state.profile||state.busy)return;try{
+    const status=await request('/api/group');cartView(await request('/api/cart'));
+    if(!status.active)watchSharedCart(false);
+  }catch{/* keep latest snapshot */}},5000);
+}
+function renderShared(data){
+  const container=$('#group-content');
+  const summary=el('div','shared-summary');
+  summary.append(el('strong','',data.cart.city+' · Shared cart'),el('p','','Total '+rupee(data.cart.total)+' / '+rupee(data.cart.budget)));
+  for(const line of data.cart.lines)summary.append(el('p','',line.quantity+' × '+line.name+' · '+rupee(line.lineTotal)));
+  container.replaceChildren(summary);
+  if(data.owner){container.append(el('p','','This is your invitation. Add items and check out in your main cart.'));return;}
+  if(!data.cityMatches){container.append(el('p','','Your profile city must match '+data.cart.city+'. Edit your delivery preferences and reopen this invitation.'),button('Edit preferences','link',()=>{groupDialog.close();showProfileDialog();}));return;}
+  const refresh=button('Refresh shared cart','link',()=>openGuest());container.append(refresh);
+  if(!data.choices.length){container.append(el('p','','No compatible items fit the remaining shared budget.'));return;}
+  const list=el('div','shared-choices');
+  for(const d of data.choices){
+    const item=el('div','shared-item');const info=el('div');
+    info.append(el('strong','',d.name),el('small','',d.restaurantName+' · '+rupee(d.price)+' · '+d.etaMinutes+' min'),el('small','',dishDietLabels[d.diet]+(d.allergens.length?' · Contains '+d.allergens.join(', '):'')));
+    const select=el('select','group-qty');select.setAttribute('aria-label','Quantity of '+d.name);
+    for(let n=1;n<=5;n++){const opt=el('option','',String(n));opt.value=n;select.append(opt);}
+    const add=button('Add','primary',async()=>{add.disabled=true;groupError('');try{
+      renderShared(await request('/api/group/add','POST',{invite:inviteFragment,dishId:d.id,quantity:Number(select.value)}));
+    }catch(e){groupError(e.message);add.disabled=false;}});
+    item.append(info,select,add);list.append(item);
+  }
+  container.append(list);
+}
+async function openGuest(){
+  if(!groupDialog.open)groupDialog.showModal();groupError('');
+  $('#group-controls').hidden=true;$('#group-link-label').hidden=true;$('#group-copy').hidden=true;
+  $('#group-explanation').textContent='You are joining a shared cart. Contributions use your saved preferences; the host approves checkout.';
+  try{await ensureSession();renderShared(await request('/api/group/join','POST',{invite:inviteFragment}));}
+  catch(error){groupError(error.message);}
+}
+$('#group-open').addEventListener('click',async()=>{
+  if(inviteFragment)return openGuest();
+  groupDialog.showModal();groupError('');
+  try{await ensureSession();const status=await request('/api/group');watchSharedCart(status.active);
+    $('#group-close').hidden=!status.active;
+    $('#group-content').textContent=status.active?'An invitation is active. Creating a new one invalidates the old link.':'';
+  }catch(e){groupError(e.message);}
+});
+$('#group-create').addEventListener('click',async()=>{
+  try{const result=await request('/api/group/create','POST',{});const url=new URL(location.origin);url.hash='group='+result.invite;
+    $('#group-link').value=url.href;$('#group-link-label').hidden=false;$('#group-copy').hidden=false;$('#group-close').hidden=false;
+    $('#group-content').textContent='Invitation expires in 24 hours or when you place the order.';watchSharedCart(true);
+  }catch(e){groupError(e.message);}
+});
+$('#group-copy').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText($('#group-link').value);groupError('Invitation copied.');}
+  catch{ $('#group-link').select();groupError('Select and copy the link manually.'); }
+});
+$('#group-close').addEventListener('click',async()=>{
+  try{await request('/api/group/close','POST',{});watchSharedCart(false);$('#group-close').hidden=true;$('#group-link-label').hidden=true;$('#group-copy').hidden=true;$('#group-content').textContent='Invitation closed.';}
+  catch(e){groupError(e.message);}
+});
+
 const choiceLoad = request('/api/cities').then(result => {
   state.cities = result.cities;
   for (const select of document.querySelectorAll('.city-select')) {
@@ -431,3 +500,5 @@ const identityLoad = request('/api/profile').then(result => { state.profile = re
 await Promise.allSettled([choiceLoad, identityLoad]);
 showProfile();
 await Promise.allSettled([refreshCart(), restoreTracking()]);
+
+if(inviteFragment){$('#group-open').textContent='Open shared cart';await openGuest();}else if(state.profile){try{watchSharedCart((await request('/api/group')).active);}catch{}}

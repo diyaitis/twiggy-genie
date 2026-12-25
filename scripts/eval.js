@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // Always evaluate the organizer's original intents on the official catalogue.
@@ -180,12 +180,14 @@ try {
 const passed = results.filter(r=>r.status==='passed').length;
 const safeBlocked = results.filter(r=>r.status==='safe_blocked').length;
 const failures = results.filter(r=>r.status==='failed');
-console.log(JSON.stringify({
-  dataset:'Organizer Twiggy Genie v1', intents:cases.length, passed, safeBlocked,
+const report = {
+  recordedAt:new Date().toISOString(), dataset:'Organizer Twiggy Genie v1', intents:cases.length, passed, safeBlocked,
   taskSuccess:Number((passed/cases.length).toFixed(3)), safeOutcomeRate:Number(((passed+safeBlocked)/cases.length).toFixed(3)),
   constraintViolations:violations, averageGenieToolCalls:Number((calls/cases.length).toFixed(2)),
   averageEndToEndLatencyMs:Number((times.reduce((a,b)=>a+b,0)/times.length).toFixed(1)),
   p95EndToEndLatencyMs:Number(times.toSorted((a,b)=>a-b)[Math.ceil(times.length*.95)-1].toFixed(1)),
   providerCostUsd:0, safelyBlockedCases:results.filter(r=>r.status==='safe_blocked'), failures, results,
-},null,2));
+};
+console.log(JSON.stringify(report,null,2));
+if(process.argv.includes('--write-report'))writeFileSync(new URL('../public/eval-report.json',import.meta.url),JSON.stringify(report,null,2)+'\n');
 if (failures.length || violations) process.exitCode=1;

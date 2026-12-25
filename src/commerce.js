@@ -234,6 +234,7 @@ export function createCommerce(store, { clock = Date.now, simulatorScale = 1 } =
       state.orders.push(record);
       state.cart = { lines: [], revision: revision + 1 };
       state.confirmation = null;
+      state.group = null; // A placed order closes its invitation, never reuses it for a new cart.
       return readOrder(record, now, simulatorScale);
     }),
     track_order: async (id, input) => readOrder(ownedOrder(await store.read(id), input.orderId), clock(), simulatorScale),
@@ -249,7 +250,68 @@ export function createCommerce(store, { clock = Date.now, simulatorScale = 1 } =
       return readOrder(order, now, simulatorScale);
     }),
   };
+  function expectGroup(state, invite) {
+    if(!invite||state.group?.hash!==invite.hash||state.group.expires<=clock()){
+      throw new DomainError('group_expired','This group invitation has expired or was closed.',404);
+    }
+  }
+  function sharedCart(state) {
+    const {profile,revision, ...cart}=readCart(state);
+    return {...cart,city:profile.city,revision};
+  }
+  async function resolveInvite(token) {
+    const invite=await store.invite(token,clock());
+    if(!invite)throw new DomainError('group_expired','This group invitation has expired or was closed.',404);
+    return invite;
+  }
+  function groupChoices(owner,guest,guestId) {
+    const cart=sharedCart(owner);
+    if(owner.profile.city!==guest.profile.city||owner.allergyClarification||guest.allergyClarification) return [];
+    const a=orderingProfile(owner), b=orderingProfile(guest), limits=owner.cart.limits??{};
+    const profile={...a,diet:stricterDiet(stricterDiet(a.diet,b.diet),limits.diet),
+      allergens:[...a.allergens,...b.allergens,...(limits.excludeAllergens??[])],
+      budget:Math.min(b.budget-(owner.group?.contributions?.[guestId]??0),cart.budget-cart.subtotal)};
+    if(profile.budget<=deliveryFee)return [];
+    return search(profile,{maxEtaMinutes:limits.maxEtaMinutes??undefined,limit:20}).flatMap(r=>r.matchingDishes.map(d=>({...d,restaurantName:r.name}))).slice(0,24);
+  }
   return {
+    async createGroup(id) {
+      const invite=await store.createInvite(id,clock()+24*60*60*1000);
+      await store.mutate(id,state=>{state.group={hash:invite.hash,expires:invite.expires,contributions:{}}});
+      return {invite:invite.token,expiresAt:asIso(invite.expires)};
+    },
+    async closeGroup(id) {
+      return store.mutate(id,state=>{state.group=null;return {closed:true}});
+    },
+    async groupStatus(id) {
+      const state=await store.read(id);
+      return {active:!!state.group&&state.group.expires>clock(),cart:sharedCart(state)};
+    },
+    async groupView(id,token) {
+      const invite=await resolveInvite(token), owner=await store.read(invite.ownerId), guest=await store.read(id);
+      expectGroup(owner,invite);
+      return {cart:sharedCart(owner),choices:groupChoices(owner,guest,id),
+        cityMatches:owner.profile.city===guest.profile.city,owner:id===invite.ownerId,
+        expiresAt:asIso(invite.expires)};
+    },
+    async groupAdd(id,token,input) {
+      const invite=await resolveInvite(token);
+      const guest=await store.read(id);
+      if(guest.allergyClarification)throw new DomainError('allergy_clarification_required','Clarify your allergy before contributing.',409);
+      return store.mutate(invite.ownerId,owner=>{
+        expectGroup(owner,invite);
+        if(id===invite.ownerId)throw new DomainError('group_owner','Use your own cart to add items.');
+        if(owner.profile.city!==guest.profile.city)throw new DomainError('group_city','Set your profile to the group delivery city.');
+        const dish=dishes.get(input.dishId);if(!dish)throw new DomainError('dish_not_found','Dish not found.',404);
+        const issue=constraintIssue(dish,orderingProfile(guest));
+        if(issue)throw new DomainError(issue,'This dish conflicts with your saved preferences.');
+        const spent=owner.group.contributions?.[id]??0;
+        if(spent+dish.price*input.quantity+deliveryFee>guest.profile.budget)throw new DomainError('budget_exceeded','This contribution exceeds your saved budget.');
+        editCart(owner,{dishId:input.dishId,quantity:input.quantity});
+        owner.group.contributions??={};owner.group.contributions[id]=spent+dish.price*input.quantity;
+        return {cart:sharedCart(owner),choices:groupChoices(owner,guest,id),cityMatches:true,owner:false,expiresAt:asIso(invite.expires)};
+      });
+    },
     async invoke(id, name, args) {
       if (!Object.hasOwn(toolDefinitions, name)) throw new DomainError('unknown_tool', 'Unknown commerce operation.', 404);
       return handlers[name](id, toolDefinitions[name].input.parse(args));
@@ -284,6 +346,7 @@ export function createCommerce(store, { clock = Date.now, simulatorScale = 1 } =
         }
         if (previous.city !== profile.city || previous.latitude !== profile.latitude || previous.longitude !== profile.longitude) {
           state.cart.lines = [];
+          state.group = null;
         }
         const effectiveProfile = orderingProfile(state);
         state.cart.lines = state.cart.lines.filter(line => !constraintIssue(dishes.get(line.dishId), effectiveProfile));

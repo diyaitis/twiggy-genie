@@ -11,7 +11,9 @@
     "test": "node --test",
     "eval": "node scripts/eval.js",
     "seed": "node scripts/seed.js",
-    "eval:synthetic": "node scripts/eval-synthetic.js"
+    "eval:synthetic": "node scripts/eval-synthetic.js",
+    "eval:report": "node scripts/eval.js --write-report",
+    "test:stress": "node --test test/adversarial.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

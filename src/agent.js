@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { allergen, cuisines, deliveryFee, dishes, normalize, restaurants, stricterDiet } from './catalogue.js';
 import { connectGenie } from './mcp.js';
 import { DomainError } from './store.js';
+import { mealPeriod, getCityWeather, rankForContext } from './context.js';
 
 const dishNames = [...new Set([...dishes.values()].map(dish => dish.name.split(' · ')[0].toLowerCase()))]
   .sort((a, b) => b.length - a.length);
@@ -193,7 +194,7 @@ function editLimits(plan) {
 }
 function continuePlan(previous, current, changeDish = false) {
   if (!previous) return current;
-  const prior = changeDish ? editLimits(previous) : previous;
+  const prior = changeDish ? { ...editLimits(previous), quantity: previous.quantity } : previous;
   const excluded = [...new Set([...(previous.excludeAllergens ?? []), ...(current.excludeAllergens ?? [])])];
   return { ...merge(prior, current), excludeAllergens: excluded.length ? excluded : undefined };
 }
@@ -261,7 +262,7 @@ function quote(preview, hinglish) {
       : 'Say yes to place the order.');
 }
 
-export async function runGenie({ store, commerce, userId, message, action, emit = () => {} }) {
+export async function runGenie({ store, commerce, userId, message, action, emit = () => {}, contextOptions = {} }) {
   const session = await connectGenie(commerce, userId);
   const call = async (name, args = {}) => {
     emit('tool', { name, state: 'running' });
@@ -280,7 +281,7 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
     emit('result', { text, ...extra });
     return { text, ...extra };
   };
-  const suggest = async (text, options, plan, hinglish) => {
+  const suggest = async (text, options, plan, hinglish, extra = {}) => {
     await save({ options, plan, hinglish });
     const { profile, chatAllergens = [] } = await store.read(userId);
     const diet = stricterDiet(profile.diet, plan.diet);
@@ -290,7 +291,7 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       diets: diet === 'nonveg' ? [] : [diet],
       excludeAllergens: [...new Set([...profile.allergens, ...chatAllergens, ...(plan.excludeAllergens ?? [])].map(allergen))],
     };
-    return answer(text, { appliedFilters, options: options.map(dish => {
+    return answer(text, { ...extra, appliedFilters, options: options.map(dish => {
       const suggestedQuantity = dish.suggestedQuantity ?? plan.quantity ?? 1;
       return { ...dish, suggestedQuantity, estimatedDeliveredTotal: dish.price * suggestedQuantity + deliveryFee };
     }) });
@@ -433,6 +434,26 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       return await preview(undefined, hinglish);
     }
 
+    const contextWanted = !action && /\b(?:weather|temperature|rainy|meal time|time of day|eat right now|eat now|suggest for (?:breakfast|lunch|dinner|snacks))\b/i.test(text);
+    if (contextWanted && !ordersWord.test(normalizedRequest)) {
+      const plan = continuePlan(chat?.clarifying?.plan ?? chat?.plan, current,true);
+      for (const [field,[min,max,question]] of Object.entries(numericQuestions)) {
+        if (plan[field] !== undefined && (plan[field] < min || plan[field] > max)) {
+          await save({clarifying:{plan,numericField:field},hinglish});return answer(question);
+        }
+      }
+      const period = text.match(/\b(breakfast|lunch|dinner|snacks?)\b/)?.[1]?.replace(/snacks/,'snack') ?? mealPeriod(contextOptions.now?.() ?? Date.now());
+      const weatherRequested = /\b(weather|temperature|rainy)\b/.test(text);
+      const weather = weatherRequested ? await getCityWeather(profile.city,{fetcher:contextOptions.fetcher}) : null;
+      const {restaurantName,...filters}=plan;
+      const result=await call('search_restaurants',{...filters,limit:20});
+      const choices=orderSuggestions(rankForContext(searchChoices(result,restaurantName),period,weather));
+      const context={period,weather,weatherRequested};
+      if(!choices.length)return answer('I couldn’t find a compatible meal within your preferences. Would you like to change the dish or delivery time?',{context});
+      const label=weather ? weather.temperature+'°C, '+weather.label+' conditions in '+profile.city+' · Open-Meteo.' : weatherRequested ? 'Live weather is unavailable; using meal-time preferences instead.' : 'Meal-time suggestions for '+period+' in India.';
+      return await suggest(label+' These available dishes fit your saved preferences.',choices,plan,hinglish,{context});
+    }
+
     const previous = chat?.clarifying?.plan ?? chat?.plan;
     let plan = continuePlan(previous, current, alternateDish.test(text));
     const explicit = !/\b(?:do not|don't|never)\s+(?:order|buy|place|add)\b/.test(text) &&
@@ -453,7 +474,7 @@ export async function runGenie({ store, commerce, userId, message, action, emit 
       return answer('I couldn’t find that restaurant in the available catalogue. Would you like to choose another restaurant?');
     }
     // An explicit dish request never falls back to an unrelated food. Only names and structured fields cross into Genie.
-    const foodCue = plan.q || plan.cuisine || plan.spice || plan.diet || plan.budget || plan.maxEtaMinutes || plan.sort;
+    const foodCue = plan.q || plan.cuisine || plan.spice || plan.diet || plan.budget || plan.maxEtaMinutes || plan.sort || alternateDish.test(text);
     if (!foodCue) {
       await save({ clarifying: { plan, explicit }, hinglish });
       if (disclosed.length) return answer('I’ll exclude ' + disclosed.join(', ') + '. What would you like to eat?');

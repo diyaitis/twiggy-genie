@@ -4,6 +4,9 @@
 flowchart LR
     Ext["External MCP client"] -->|"Bearer · HTTPS POST /mcp"| Remote["Streamable HTTP transport"]
     Browser["Genie web app"] -->|"Cookie · SSE chat"| Genie["Genie intent and confirmation flow"]
+    Genie -->|"Context: India time / city weather"| Context["Context ranking / Open-Meteo"]
+    Browser -->|"Invite-scoped contributions"| Group["Group ordering REST"]
+    Group --> Commerce
     Genie -->|"MCP SDK in-memory transport"| Tools["Eight typed MCP tools"]
     Remote --> Tools
     Browser -->|"Profile, cart and orders"| HTTP["Commerce REST API"]
@@ -21,7 +24,8 @@ flowchart LR
 | --- | --- |
 | `users` | User ID, optional unique email, salted scrypt password hash, a versioned commerce aggregate. Eval and demo users omit account credentials. |
 | `sessions` | SHA-256 digest of opaque random bearer, owning user ID and expiry. Browser sessions use an HTTP-only same-site cookie. |
-| Commerce aggregate | Profile, cart and its revision, latest confirmation, Genie interaction state, and order snapshots. State updates use compare-and-swap on the database revision. |
+| `group_invites` | SHA-256 digest of random 192-bit invite, host user ID and expiry. The active matching digest is also checked in the host aggregate on every operation. |
+| Commerce aggregate | Profile, cart and its revision, latest confirmation, Genie interaction state, active group invitation and cumulative contribution totals, and order snapshots. State updates use compare-and-swap on the database revision. |
 | Catalogue | Organizer JSON/CSV in `data/official/` → deterministic adapter → read-only restaurant/dish records indexed by city and original IDs (R001–R120, D0001–D3000); prices, Jain flags, raw allergens, spice levels, prep time, coordinates and open status preserved. |
 
 A cart update verifies diet, allergens, open status, ETA, and the delivered total, then increments the cart revision and invalidates its preview. A snapshot retains the address, quantities and pricing at order time. Placement consumes the confirmation and clears the cart in the same atomic update. Optimistic revision checks serialize competing writes per user. Separate users can update independently. Versioned catalogue state invalidates obsolete synthetic cart IDs, chat options and confirmations when the official catalogue is introduced, while preserving credentials, preferences and immutable order snapshots.
@@ -43,3 +47,11 @@ An ambiguous allergy creates a per-user clarification record and invalidates the
 - **Allergen scope** · The app enforces the official challenge catalogue’s declared allergens and known synonyms. A production catalogue would require verified ingredient and cross-contact data.
 - **MCP transport** · The external endpoint is stateless Streamable HTTP. Genie connects to the same MCP server registration through the SDK in-memory transport after cookie authentication, avoiding a self-request on serverless hosts. Status SSE is a separate, scoped HTTP endpoint.
 - **Preference memory** · “My usual” ranks dishes from recent orders by frequency, with recency breaking ties. Cancelled orders are skipped. Genie checks current menu prices, ETA, and restrictions before recommending a dish. A remembered portion count can decrease to fit the delivered budget and the card shows the difference. An explicit portion count carries into alternatives and the checkout preview.
+
+
+## Bonus feature safety and trade-offs
+
+- **Voice**: speech recognition is browser-mediated, optional, and fills an editable transcript. The user sends it explicitly. Speech synthesis reads the most recent reply only on a button press, never interprets a spoken confirmation automatically. No server-side audio files; microphone policy permits same-origin user-approved use only.
+- **Context**: `src/context.js` selects a meal period in Asia/Kolkata and optionally obtains current city-centre weather from Open-Meteo (bounded timeout, short cache, typed validation, honest unavailable fallback). It ranks the existing MCP search output, not invented dishes, and never changes constraints or adds a cart item automatically.
+- **Group orders**: an authenticated guest presents an invite capability in a POST body; the browser share URL keeps the token in its fragment. The host's aggregate remains the sole cart and order owner. A capability lookup maps the digest to a host; the current hash and expiry are rechecked inside the host's compare-and-swap mutation. Guest adds enforce both profiles, cumulative guest cap and host cart constraints, increment revision and invalidate previews. No address, confirmation ID, credential, personal cart or order history is exposed to guests. The owner closes/rotates the token or consumes it on successful checkout. Guests can only add, not remove or checkout. No new MCP tools are exposed. A host's manual removal does not refund a guest's conservative cumulative contribution counter.
+- **Evaluation dashboard**: checked-in machine-generated JSON is a reproducible measured snapshot, not production telemetry or judges' hidden results. The dashboard is static and contains no user data. `npm run eval:report` regenerates it.

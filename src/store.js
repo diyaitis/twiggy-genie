@@ -35,6 +35,10 @@ export async function openStore({ databaseUrl, sqlitePath = '.state/twiggy.sqlit
     hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at BIGINT NOT NULL
   )`);
 
+  await query(`CREATE TABLE IF NOT EXISTS group_invites (
+    hash TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), expires_at BIGINT NOT NULL
+  )`);
+
   async function state(id) {
     const { rows: [row] } = await query('SELECT state, revision FROM users WHERE id = $1', id);
     if (!row) throw new DomainError('unauthorized', 'Sign in to continue.', 401);
@@ -83,6 +87,17 @@ export async function openStore({ databaseUrl, sqlitePath = '.state/twiggy.sqlit
     },
     async revoke(token) {
       await query('DELETE FROM sessions WHERE hash = $1', digest(token));
+    },
+    async createInvite(ownerId, expires) {
+      const token = randomBytes(24).toString('base64url'), hash = digest(token);
+      await query('INSERT INTO group_invites (hash, owner_id, expires_at) VALUES ($1, $2, $3)',hash,ownerId,expires);
+      return { token,hash,expires };
+    },
+    async invite(token, now) {
+      if(!token || !/^[\w-]{32}$/.test(token))return null;
+      const hash = digest(token);
+      const {rows:[row]}=await query('SELECT owner_id, expires_at FROM group_invites WHERE hash = $1 AND expires_at > $2',hash,now);
+      return row?{ownerId:row.owner_id,hash,expires:Number(row.expires_at)}:null;
     },
     async read(id) { return (await state(id)).data; },
     async mutate(id, apply) {
